@@ -50,7 +50,7 @@ jobs:
         run: |
           git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel_clean
 
-      # 2. 独立缓存编译工具链（Clang 11.0.2 r383902b + GCC 4.9）
+      # 2. 独立缓存编译工具链
       - name: Cache Toolchains
         id: cache-toolchains
         uses: actions/cache@v4
@@ -66,7 +66,6 @@ jobs:
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
           git clone --depth=1 "${GH}/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-6573524.git" toolchains/clang
 
-      # 从干净缓存复制一份工作目录，保证每次打补丁都是全新干净的源码
       - name: Prepare Clean Kernel Workspace
         run: |
           cp -a kernel_clean kernel
@@ -74,19 +73,15 @@ jobs:
       - name: Integrate BakaSU & SUSFS 4.19
         working-directory: kernel
         run: |
-          # 1. 接入 BakaSU
           RAW_URL="https://raw.""githubusercontent.com"
           curl -LSs "${RAW_URL}/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
 
-          # 2. 拉取 SUSFS 4.19 补丁并复制文件
           git clone --depth=1 -b kernel-4.19 "${GL}/simonpunk/susfs4ksu.git" ../susfs4ksu
           cp -r ../susfs4ksu/kernel_patches/fs/* fs/
           cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
 
-          # 3. 应用 SUSFS 内核补丁
           patch -p1 --fuzz=3 < ../susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
 
-          # 4. 为 BakaSU 打入 SUSFS 适配补丁
           cd drivers/kernelsu
           patch -p1 --fuzz=3 < ../../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
           cd ../..
@@ -128,14 +123,23 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
           make O=out ARCH=arm64 target_defconfig
-          make -j$(nproc) O=out ARCH=arm64 \
+          # 若多线程编译失败，自动运行单线程以打印出最底部的清晰报错行
+          if ! make -j$(nproc) O=out ARCH=arm64 \
             CC=clang \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-android- \
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
-            Image.gz
+            Image.gz; then
+            echo "=== 捕获到编译错误，正在单线程定位具体报错行 ==="
+            make -j1 O=out ARCH=arm64 \
+              CC=clang \
+              CLANG_TRIPLE=aarch64-linux-gnu- \
+              CROSS_COMPILE=aarch64-linux-android- \
+              CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+              Image.gz
+          fi
 
-      - name: Repack Boot Image with Magiskboot
+      - name: Repack Boot Image with Magiskboot (Per Docx Spec)
         run: |
           mkdir -p repack && cd repack
           cp ../stock_boot.img boot.img
@@ -146,8 +150,34 @@ jobs:
           unzip -p magisk.zip lib/x86_64/libmagiskboot.so > magiskboot
           chmod +x magiskboot
 
-          # 解包原厂 boot，仅替换 kernel，保留原厂 ramdisk 与 dtb
-          ./magiskboot unpack boot.img
+          # 1. 按文档执行 unpack -h 解包原厂 boot 与 header
+          ./magiskboot unpack -h boot.img
+
+          # 2. 提取并修改 prop.default（兼容存在于根目录或 system/etc/prop.default 的情况）
+          if ./magiskboot cpio ramdisk.cpio "extract prop.default prop.default"; then
+            sed -i 's/^ro.secure=.*/ro.secure=0/g' prop.default
+            sed -i 's/^ro.adb.secure=.*/ro.adb.secure=0/g' prop.default
+            sed -i 's/^ro.debuggable=.*/ro.debuggable=1/g' prop.default
+            grep -q "^ro.secure=" prop.default || echo "ro.secure=0" >> prop.default
+            grep -q "^ro.adb.secure=" prop.default || echo "ro.adb.secure=0" >> prop.default
+            grep -q "^ro.debuggable=" prop.default || echo "ro.debuggable=1" >> prop.default
+            ./magiskboot cpio ramdisk.cpio "add 644 prop.default prop.default"
+          elif ./magiskboot cpio ramdisk.cpio "extract system/etc/prop.default prop.default"; then
+            sed -i 's/^ro.secure=.*/ro.secure=0/g' prop.default
+            sed -i 's/^ro.adb.secure=.*/ro.adb.secure=0/g' prop.default
+            sed -i 's/^ro.debuggable=.*/ro.debuggable=1/g' prop.default
+            ./magiskboot cpio ramdisk.cpio "add 644 system/etc/prop.default prop.default"
+          else
+            echo "Warning: prop.default not found in ramdisk.cpio, creating one."
+            printf "ro.secure=0\nro.adb.secure=0\nro.debuggable=1\n" > prop.default
+            ./magiskboot cpio ramdisk.cpio "add 644 prop.default prop.default"
+          fi
+
+          # 3. 修改 header，保留原 cmdline 并在末尾追加 androidboot.selinux=permissive
+          sed -i '/^cmdline=/ s/$/ androidboot.selinux=permissive/' header
+          cat header
+
+          # 4. 替换新内核并重打包为 new-boot.img
           mv -f Image.gz kernel
           ./magiskboot repack boot.img ../new-boot.img
 
