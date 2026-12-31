@@ -224,18 +224,18 @@ jobs:
               "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif"
           )
 
-          # 4) fs/stat.c -> ksu_handle_stat 与 ksu_handle_vfs_fstat
+          # 4) fs/stat.c -> 同时注入 ksu_handle_stat 和 ksu_handle_vfs_fstat
           patch_file(
               "fs/stat.c",
-              "ksu_handle_vfs_fstat",
-              r'(\bvfs_fstat\s*\([^)]*fd[^)]*stat[^)]*\)\s*\{)',
-              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_vfs_fstat(int fd, struct kstat *stat);\n#endif\n",
-              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_vfs_fstat(fd, stat);\n#endif"
+              "ksu_handle_stat",
+              r'(\bvfs_statx\s*\([^)]+\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif"
           )
           patch_file(
               "fs/stat.c",
               "ksu_handle_vfs_fstat",
-              r'(int\s+vfs_fstat\s*\(\s*int\s+fd\s*,\s*struct\s+kstat\s*\*\s*stat\s*\)\s*\{)',
+              r'(\bvfs_fstat\s*\([^)]+\)\s*\{)',
               "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_vfs_fstat(int fd, struct kstat *stat);\n#endif\n",
               "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_vfs_fstat(fd, stat);\n#endif"
           )
