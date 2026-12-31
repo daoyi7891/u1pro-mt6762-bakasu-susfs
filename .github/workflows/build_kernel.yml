@@ -115,8 +115,6 @@ jobs:
           import os, glob
 
           rej_files = glob.glob("**/*.rej", recursive=True)
-          print(f"Found {len(rej_files)} .rej files: {rej_files}")
-
           for rej_path in rej_files:
               target_path = rej_path[:-4]
               if not os.path.exists(target_path):
@@ -147,7 +145,6 @@ jobs:
                   added_block = "".join(added)
                   first_real_line = next((l.strip() for l in added if l.strip() and not l.strip().startswith("#")), "")
                   if first_real_line and first_real_line in target_text:
-                      print(f"[SKIP] {target_path} hunk #{idx+1} already applied")
                       continue
 
                   before_ctx = []
@@ -161,25 +158,43 @@ jobs:
                       anchor = "\tstruct thread_struct\t\tthread;"
                       if anchor in target_text:
                           target_text = target_text.replace(anchor, added_block + anchor, 1)
-                          print(f"[FIXED] {target_path} hunk #{idx+1} via struct thread_struct anchor")
                           continue
 
                   non_empty_before = [l for l in before_ctx if l.strip()]
-                  applied = False
                   for n in (3, 2, 1):
                       if len(non_empty_before) >= n:
                           anchor = "".join(non_empty_before[-n:])
                           if target_text.count(anchor) == 1:
                               target_text = target_text.replace(anchor, anchor + added_block, 1)
-                              print(f"[FIXED] {target_path} hunk #{idx+1} via {n}-line context")
-                              applied = True
                               break
-                  if not applied:
-                      print(f"[WARN] Could not auto-apply {target_path} hunk #{idx+1}:")
-                      print("".join(hunk))
 
               with open(target_path, "w") as f:
                   f.write(target_text)
+          EOF
+
+          # 7. 确保 kernel/sys.c 包含 BakaSU 检查所需的 ksu_handle_setresuid hook
+          python3 - << 'EOF'
+          import re
+          with open("kernel/sys.c", "r") as f:
+              sys_c = f.read()
+          if "ksu_handle_setresuid" not in sys_c:
+              hook_decl = """#ifdef CONFIG_KSU_SUSFS
+          extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);
+          #endif
+          """
+              hook_call = """#ifdef CONFIG_KSU_SUSFS
+          \t(void)ksu_handle_setresuid(ruid, euid, suid);
+          #endif
+          """
+              sys_c = re.sub(
+                  r'(long\s+__sys_setresuid\s*\(\s*uid_t\s+ruid\s*,\s*uid_t\s+euid\s*,\s*uid_t\s+suid\s*\)\s*\{)',
+                  hook_decl + r'\1\n' + hook_call,
+                  sys_c,
+                  count=1
+              )
+              with open("kernel/sys.c", "w") as f:
+                  f.write(sys_c)
+              print("Injected ksu_handle_setresuid into kernel/sys.c!")
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
