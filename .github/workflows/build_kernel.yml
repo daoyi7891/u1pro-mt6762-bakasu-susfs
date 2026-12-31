@@ -270,6 +270,26 @@ jobs:
                   inp_c = decl + inp_c.replace("disposition = input_get_disposition(", call + "\n\tdisposition = input_get_disposition(", 1)
               with open("drivers/input/input.c", "w") as f:
                   f.write(inp_c)
+
+          # 7) kernel/reboot.c -> 注入 ksu_handle_sys_reboot（inline_hook_check.mk 第 56 行最终校验）
+          with open("kernel/reboot.c", "r") as f:
+              reboot_c = f.read()
+          if "ksu_handle_sys_reboot" not in reboot_c:
+              reboot_decl = """#ifdef CONFIG_KSU_SUSFS
+          extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
+          #endif
+          """
+              reboot_call = """#ifdef CONFIG_KSU_SUSFS
+          \tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+          #endif"""
+              reboot_c = re.sub(
+                  r'(SYSCALL_DEFINE4\s*\(\s*reboot\s*,[^)]+\)\s*\{)',
+                  reboot_decl + r'\1\n' + reboot_call,
+                  reboot_c,
+                  count=1
+              )
+              with open("kernel/reboot.c", "w") as f:
+                  f.write(reboot_c)
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
