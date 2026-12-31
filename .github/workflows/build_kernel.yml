@@ -110,7 +110,7 @@ jobs:
           printf 'config TOUCHSCREEN_AXS\n\tbool "AXS Touchscreen Driver"\n\tdefault y\n' > drivers/input/touchscreen/axs_ts/Kconfig
           printf 'obj-$(CONFIG_TOUCHSCREEN_AXS) += axs_core.o\n' > drivers/input/touchscreen/axs_ts/Makefile
           cat << 'EOF' > drivers/input/touchscreen/axs_ts/axs_core.c
-          #include <linux/m  odule.h>
+          #include <linux/module.h>
           #include <linux/i2c.h>
           #include <linux/input.h>
           #include <linux/input/mt.h>
