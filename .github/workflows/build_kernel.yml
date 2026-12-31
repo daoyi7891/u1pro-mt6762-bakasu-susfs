@@ -172,9 +172,15 @@ jobs:
                   f.write(target_text)
           EOF
 
-          # 7. 一次性检查并补全 BakaSU inline_hook_check.mk 所需的全部 6 个 Hook 点
+          # 7. 按新版 BakaSU inline_hook_check.mk 规范注入全套最新 Hook（移除旧版不兼容 hook）
+          git checkout -- fs/read_write.c drivers/input/input.c
           python3 - << 'EOF'
           import re
+
+          # 先打印 BakaSU inline_hook_check.mk 规则以便核对
+          with open("drivers/kernelsu/tools/inline_hook_check.mk", "r") as f:
+              print("=== BakaSU inline_hook_check.mk ===")
+              print(f.read())
 
           def patch_file(path, check_str, func_regex, decl, call):
               with open(path, "r") as f:
@@ -215,7 +221,6 @@ jobs:
           \telse
           \t\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
           #endif"""
-              # 匹配 4.19 的 __do_execve_file 或 do_execveat_common
               exec_c, cnt = re.subn(
                   r'(static\s+int\s+__do_execve_file\s*\([^{]+\{)',
                   decl + r'\1\n' + call,
@@ -231,7 +236,6 @@ jobs:
                   )
               with open("fs/exec.c", "w") as f:
                   f.write(exec_c)
-              print("[INJECTED] ksu_handle_execveat into fs/exec.c")
 
           # 3) fs/open.c -> ksu_handle_faccessat
           patch_file(
@@ -251,23 +255,27 @@ jobs:
               "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif"
           )
 
-          # 5) fs/read_write.c -> ksu_handle_vfs_read
-          patch_file(
-              "fs/read_write.c",
-              "ksu_handle_vfs_read",
-              r'(ssize_t\s+vfs_read\s*\(\s*struct\s+file\s*\*\s*file\s*,\s*char\s+__user\s*\*\s*buf\s*,\s*size_t\s+count\s*,\s*loff_t\s*\*\s*pos\s*\)\s*\{)',
-              "#ifdef CONFIG_KSU_SUSFS\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\n#endif\n",
-              "#ifdef CONFIG_KSU_SUSFS\n\tif (unlikely(ksu_vfs_read_hook))\n\t\tksu_handle_vfs_read(&file, &buf, &count, &pos);\n#endif"
-          )
+          # 5) fs/read_write.c -> 新版 ksu_handle_sys_read（仅在 inline_hook_check.mk 需要时注入，且绝不引入旧版 ksu_vfs_read_hook）
+          with open("drivers/kernelsu/tools/inline_hook_check.mk", "r") as f:
+              check_mk = f.read()
+          if "ksu_handle_sys_read" in check_mk:
+              patch_file(
+                  "fs/read_write.c",
+                  "ksu_handle_sys_read",
+                  r'(ssize_t\s+ksys_read\s*\(\s*unsigned\s+int\s+fd\s*,\s*char\s+__user\s*\*\s*buf\s*,\s*size_t\s+count\s*\)\s*\{)',
+                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);\n#endif\n",
+                  "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif"
+              )
 
-          # 6) drivers/input/input.c -> ksu_handle_input_handle_event
-          patch_file(
-              "drivers/input/input.c",
-              "ksu_handle_input_handle_event",
-              r'(static\s+void\s+input_handle_event\s*\(\s*struct\s+input_dev\s*\*\s*dev\s*,\s*unsigned\s+int\s+type\s*,\s*unsigned\s+int\s+code\s*,\s*int\s+value\s*\)\s*\{)',
-              "#ifdef CONFIG_KSU_SUSFS\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n",
-              "#ifdef CONFIG_KSU_SUSFS\n\tif (unlikely(ksu_input_hook))\n\t\tksu_handle_input_handle_event(&type, &code, &value);\n#endif"
-          )
+          # 6) drivers/input/input.c -> 新版直接调用 ksu_handle_input_handle_event（不引入旧版 ksu_input_hook）
+          if "ksu_handle_input_handle_event" in check_mk:
+              patch_file(
+                  "drivers/input/input.c",
+                  "ksu_handle_input_handle_event",
+                  r'(static\s+void\s+input_handle_event\s*\(\s*struct\s+input_dev\s*\*\s*dev\s*,\s*unsigned\s+int\s+type\s*,\s*unsigned\s+int\s+code\s*,\s*int\s+value\s*\)\s*\{)',
+                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n",
+                  "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif"
+              )
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
