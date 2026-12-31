@@ -265,15 +265,28 @@ jobs:
                   "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif"
               )
 
-          # 6) drivers/input/input.c -> 新版 ksu_handle_input_handle_event
-          if "ksu_handle_input_handle_event" in check_mk:
-              patch_file(
-                  "drivers/input/input.c",
-                  "ksu_handle_input_handle_event",
-                  r'(static\s+void\s+input_handle_event\s*\(\s*struct\s+input_dev\s*\*\s*dev\s*,\s*unsigned\s+int\s+type\s*,\s*unsigned\s+int\s+code\s*,\s*int\s+value\s*\)\s*\{)',
-                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n",
-                  "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif"
+          # 6) drivers/input/input.c -> 宽松跨行匹配 input_handle_event 并注入
+          with open("drivers/input/input.c", "r") as f:
+              inp_c = f.read()
+          if "ksu_handle_input_handle_event" not in inp_c:
+              decl = "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n"
+              call = "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif"
+              inp_c, cnt = re.subn(
+                  r'(static\s+void\s+input_handle_event\s*\([^)]+\)\s*\{)',
+                  decl + r'\1\n' + call,
+                  inp_c,
+                  count=1
               )
+              if cnt == 0:
+                  # 兜底：直接在 input_event_disposition 调用前注入
+                  inp_c = decl + inp_c.replace(
+                      "disposition = input_get_disposition(",
+                      call + "\n\tdisposition = input_get_disposition(",
+                      1
+                  )
+              with open("drivers/input/input.c", "w") as f:
+                  f.write(inp_c)
+              print("[INJECTED] ksu_handle_input_handle_event into drivers/input/input.c")
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
