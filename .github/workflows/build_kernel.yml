@@ -299,7 +299,7 @@ jobs:
               if "susfs_is_current_proc_su(" in susfs_h:
                   compat += "\n#define susfs_is_current_proc_no_su() (!susfs_is_current_proc_su())\n#define susfs_set_current_proc_no_su() susfs_set_current_proc_su(false)\n"
               else:
-                  compat += "\nstatic inline bool susfs_is_current_proc_no_su(void) { return current_uid().val != 0; }\nstatic inline void susfs_set_current_proc_no_su(void) {}\n"
+                  compat += "\n#include <linux/cred.h>\nstatic inline bool susfs_is_current_proc_no_su(void) { return current_uid().val != 0; }\nstatic inline void susfs_set_current_proc_no_su(void) {}\n"
           if "susfs_set_i_state_on_external_dir" not in susfs_h:
               compat += "\nstatic inline void susfs_set_i_state_on_external_dir(void __user **user_info) {}\n"
           if "susfs_add_sus_path_loop" not in susfs_h:
