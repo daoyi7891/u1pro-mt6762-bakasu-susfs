@@ -36,26 +36,35 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "$RELEASE_TAG" -p "stock_boot.img" -D .
-          ls -lh stock_boot.img
 
-      - name: Clone Generic MT6765/MT6762 4.19.191 Kernel Source
-        run: |
-          git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel
+      # 1. 缓存干净的内核源码与工具链（以后重跑跳过重复克隆）
+      - name: Cache Kernel Source & Toolchains
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            kernel_clean
+            toolchains
+          key: mt6765-4.19-deps-v1
 
-      - name: Download Toolchains (Clang 11 & GCC 4.9)
+      - name: Clone Kernel & Toolchains (Only on Cache Miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
+          git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel_clean
           mkdir -p toolchains
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
-          mkdir -p toolchains/clang
-          curl -L "${GH}/ZyCromerZ/Clang/releases/download/11.0.5-20201105-release/Clang-11.0.5-20201105.tar.gz" -o clang.tar.gz
-          tar -xzf clang.tar.gz -C toolchains/clang
-          rm clang.tar.gz
+          git clone --depth=1 "${GH}/GengKapalku/clang-r383902b.git" toolchains/clang
+
+      # 从干净缓存复制一份工作目录，保证每次打补丁都是全新干净的源码
+      - name: Prepare Clean Kernel Workspace
+        run: |
+          cp -a kernel_clean kernel
 
       - name: Integrate BakaSU & SUSFS 4.19
         working-directory: kernel
         run: |
-          # 1. 拼接网址并接入 BakaSU
+          # 1. 接入 BakaSU
           RAW_URL="https://raw.""githubusercontent.com"
           curl -LSs "${RAW_URL}/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
 
