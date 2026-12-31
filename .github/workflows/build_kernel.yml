@@ -224,21 +224,31 @@ jobs:
               "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif"
           )
 
-          # 4) fs/stat.c -> 同时注入 ksu_handle_stat 和 ksu_handle_vfs_fstat
-          patch_file(
-              "fs/stat.c",
-              "ksu_handle_stat",
-              r'(\bvfs_statx\s*\([^)]+\)\s*\{)',
-              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\n#endif\n",
-              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif"
-          )
-          patch_file(
-              "fs/stat.c",
-              "ksu_handle_vfs_fstat",
-              r'(\bvfs_fstat\s*\([^)]+\)\s*\{)',
-              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_vfs_fstat(int fd, struct kstat *stat);\n#endif\n",
-              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_vfs_fstat(fd, stat);\n#endif"
-          )
+          # 4) fs/stat.c -> 严格匹配行首 int 函数定义，绝不误伤函数调用
+          with open("fs/stat.c", "r") as f:
+              stat_c = f.read()
+
+          stat_decl = """#ifdef CONFIG_KSU_SUSFS
+          extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
+          extern int ksu_handle_vfs_fstat(int fd, struct kstat *stat);
+          #endif
+          """
+          if "ksu_handle_stat" not in stat_c:
+              stat_c = re.sub(
+                  r'(?m)^(int\s+vfs_statx\s*\([^)]+\)\s*\{)',
+                  stat_decl + r'\1\n#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif',
+                  stat_c,
+                  count=1
+              )
+          if "ksu_handle_vfs_fstat" not in stat_c:
+              stat_c = re.sub(
+                  r'(?m)^(int\s+vfs_fstat\s*\([^)]+\)\s*\{)',
+                  r'\1\n#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_vfs_fstat(fd, stat);\n#endif',
+                  stat_c,
+                  count=1
+              )
+          with open("fs/stat.c", "w") as f:
+              f.write(stat_c)
 
           # 5) fs/read_write.c -> ksu_handle_sys_read
           patch_file(
