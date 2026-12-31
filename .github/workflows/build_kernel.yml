@@ -173,28 +173,22 @@ jobs:
           EOF
 
           # 7. 彻底清除所有旧版 *_hook 变量，按最新 BakaSU 规范直接调用 ksu_handle_*
-          git checkout -- fs/read_write.c fs/exec.c drivers/input/input.c
+          git checkout -- fs/read_write.c fs/exec.c fs/stat.c drivers/input/input.c
           python3 - << 'EOF'
           import re
 
           with open("drivers/kernelsu/tools/inline_hook_check.mk", "r") as f:
               check_mk = f.read()
-          print("=== BakaSU inline_hook_check.mk ===")
-          print(check_mk)
 
           def patch_file(path, check_str, func_regex, decl, call):
               with open(path, "r") as f:
                   txt = f.read()
               if check_str in txt:
-                  print(f"[OK] {check_str} already in {path}")
                   return
               new_txt, count = re.subn(func_regex, decl + r'\1\n' + call, txt, count=1)
               if count > 0:
                   with open(path, "w") as f:
                       f.write(new_txt)
-                  print(f"[INJECTED] {check_str} into {path}")
-              else:
-                  print(f"[WARN] Could not match anchor in {path} for {check_str}")
 
           # 1) kernel/sys.c -> ksu_handle_setresuid
           patch_file(
@@ -205,7 +199,7 @@ jobs:
               "#ifdef CONFIG_KSU_SUSFS\n\t(void)ksu_handle_setresuid(ruid, euid, suid);\n#endif"
           )
 
-          # 2) fs/exec.c -> 新版直接调用 ksu_handle_execveat / ksu_handle_execveat_sucompat（绝不使用旧版 ksu_execveat_hook）
+          # 2) fs/exec.c -> ksu_handle_execveat / ksu_handle_execveat_sucompat
           with open("fs/exec.c", "r") as f:
               exec_c = f.read()
           if "ksu_handle_execveat" not in exec_c:
@@ -214,28 +208,12 @@ jobs:
           extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
           #endif
           """
-              # 根据 inline_hook_check.mk 实际检测的函数名选择直接调用
-              if "ksu_handle_execveat(" in check_mk:
-                  call = "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n#endif"
-              else:
-                  call = "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);\n#endif"
-
-              exec_c, cnt = re.subn(
-                  r'(static\s+int\s+__do_execve_file\s*\([^{]+\{)',
-                  decl + r'\1\n' + call,
-                  exec_c,
-                  count=1
-              )
+              call = "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n#endif" if "ksu_handle_execveat(" in check_mk else "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);\n#endif"
+              exec_c, cnt = re.subn(r'(static\s+int\s+__do_execve_file\s*\([^{]+\{)', decl + r'\1\n' + call, exec_c, count=1)
               if cnt == 0:
-                  exec_c = re.sub(
-                      r'(static\s+int\s+do_execveat_common\s*\([^{]+\{)',
-                      decl + r'\1\n' + call,
-                      exec_c,
-                      count=1
-                  )
+                  exec_c = re.sub(r'(static\s+int\s+do_execveat_common\s*\([^{]+\{)', decl + r'\1\n' + call, exec_c, count=1)
               with open("fs/exec.c", "w") as f:
                   f.write(exec_c)
-              print("[INJECTED] clean execveat hook into fs/exec.c")
 
           # 3) fs/open.c -> ksu_handle_faccessat
           patch_file(
@@ -246,7 +224,7 @@ jobs:
               "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif"
           )
 
-          # 4) fs/stat.c -> ksu_handle_stat
+          # 4) fs/stat.c -> ksu_handle_stat 与 ksu_handle_vfs_fstat
           patch_file(
               "fs/stat.c",
               "ksu_handle_stat",
@@ -254,39 +232,34 @@ jobs:
               "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\n#endif\n",
               "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif"
           )
+          patch_file(
+              "fs/stat.c",
+              "ksu_handle_vfs_fstat",
+              r'(int\s+vfs_fstat\s*\(\s*int\s+fd\s*,\s*struct\s+kstat\s*\*\s*stat\s*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_vfs_fstat(int fd, struct kstat *stat);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_vfs_fstat(fd, stat);\n#endif"
+          )
 
-          # 5) fs/read_write.c -> 新版 ksu_handle_sys_read
-          if "ksu_handle_sys_read" in check_mk:
-              patch_file(
-                  "fs/read_write.c",
-                  "ksu_handle_sys_read",
-                  r'(ssize_t\s+ksys_read\s*\(\s*unsigned\s+int\s+fd\s*,\s*char\s+__user\s*\*\s*buf\s*,\s*size_t\s+count\s*\)\s*\{)',
-                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);\n#endif\n",
-                  "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif"
-              )
+          # 5) fs/read_write.c -> ksu_handle_sys_read
+          patch_file(
+              "fs/read_write.c",
+              "ksu_handle_sys_read",
+              r'(ssize_t\s+ksys_read\s*\(\s*unsigned\s+int\s+fd\s*,\s*char\s+__user\s*\*\s*buf\s*,\s*size_t\s+count\s*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif"
+          )
 
-          # 6) drivers/input/input.c -> 宽松跨行匹配 input_handle_event 并注入
+          # 6) drivers/input/input.c -> ksu_handle_input_handle_event
           with open("drivers/input/input.c", "r") as f:
               inp_c = f.read()
           if "ksu_handle_input_handle_event" not in inp_c:
               decl = "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n"
               call = "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif"
-              inp_c, cnt = re.subn(
-                  r'(static\s+void\s+input_handle_event\s*\([^)]+\)\s*\{)',
-                  decl + r'\1\n' + call,
-                  inp_c,
-                  count=1
-              )
+              inp_c, cnt = re.subn(r'(static\s+void\s+input_handle_event\s*\([^)]+\)\s*\{)', decl + r'\1\n' + call, inp_c, count=1)
               if cnt == 0:
-                  # 兜底：直接在 input_event_disposition 调用前注入
-                  inp_c = decl + inp_c.replace(
-                      "disposition = input_get_disposition(",
-                      call + "\n\tdisposition = input_get_disposition(",
-                      1
-                  )
+                  inp_c = decl + inp_c.replace("disposition = input_get_disposition(", call + "\n\tdisposition = input_get_disposition(", 1)
               with open("drivers/input/input.c", "w") as f:
                   f.write(inp_c)
-              print("[INJECTED] ksu_handle_input_handle_event into drivers/input/input.c")
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
