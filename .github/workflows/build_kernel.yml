@@ -310,7 +310,6 @@ jobs:
               susfs_h += compat
               with open("include/linux/susfs.h", "w") as f:
                   f.write(susfs_h)
-
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
