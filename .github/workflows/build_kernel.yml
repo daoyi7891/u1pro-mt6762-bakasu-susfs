@@ -227,10 +227,10 @@ jobs:
           # 4) fs/stat.c -> ksu_handle_stat 与 ksu_handle_vfs_fstat
           patch_file(
               "fs/stat.c",
-              "ksu_handle_stat",
-              r'(int\s+vfs_statx\s*\(\s*int\s+dfd\s*,\s*const\s+char\s+__user\s*\*\s*filename\s*,\s*int\s+flags\s*,\s*struct\s+kstat\s*\*\s*stat\s*,\s*u32\s+request_mask\s*\)\s*\{)',
-              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\n#endif\n",
-              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif"
+              "ksu_handle_vfs_fstat",
+              r'(\bvfs_fstat\s*\([^)]*fd[^)]*stat[^)]*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_vfs_fstat(int fd, struct kstat *stat);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_vfs_fstat(fd, stat);\n#endif"
           )
           patch_file(
               "fs/stat.c",
