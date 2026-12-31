@@ -37,7 +37,7 @@ jobs:
         run: |
           gh release download "$RELEASE_TAG" -p "stock_boot.img" -D .
 
-      # 1. 统一缓存：内核源码 + 工具链 + BakaSU + SUSFS + magiskboot（以后重跑 0 下载时间）
+      # 1. 统一缓存：内核源码 + 工具链 + BakaSU + SUSFS + magiskboot
       - name: Cache All Sources & Tools
         id: cache-all
         uses: actions/cache@v4
@@ -51,16 +51,12 @@ jobs:
       - name: Fetch All Sources & Tools (Only on Cache Miss)
         if: steps.cache-all.outputs.cache-hit != 'true'
         run: |
-          # 拉取干净内核源码
           git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel_clean
-
-          # 拉取编译工具链 (Clang 11 + GCC 4.9)
           mkdir -p toolchains
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
           git clone --depth=1 "${GH}/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-6573524.git" toolchains/clang
 
-          # 拉取 BakaSU、SUSFS 4.19 补丁与预编译 magiskboot
           mkdir -p extra_tools
           git clone --depth=1 -b main "${GH}/Baka-SU/BakaSU.git" extra_tools/BakaSU
           git clone --depth=1 -b kernel-4.19 "${GL}/simonpunk/susfs4ksu.git" extra_tools/susfs4ksu
@@ -76,7 +72,7 @@ jobs:
       - name: Integrate BakaSU & SUSFS 4.19 (With MTK Conflict Fix)
         working-directory: kernel
         run: |
-          # 1. 本地接入已缓存的 BakaSU（无需联网）
+          # 1. 本地接入已缓存的 BakaSU
           ln -sf "$GITHUB_WORKSPACE/extra_tools/BakaSU/kernel" drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -85,38 +81,41 @@ jobs:
           cp -r ../extra_tools/susfs4ksu/kernel_patches/fs/* fs/
           cp -r ../extra_tools/susfs4ksu/kernel_patches/include/linux/* include/linux/
 
-          # 3. 应用 SUSFS 内核补丁并打印所有冲突文件（.rej）以便排查
+          # 3. 应用 SUSFS 内核补丁
           patch -p1 --fuzz=3 < ../extra_tools/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
-          echo "=== 检查 SUSFS 补丁冲突 (.rej) ==="
-          find . -name "*.rej" -exec echo "--- {} ---" \; -exec cat {} \;
 
-          # 4. 自动修复 MTK 4.19 fs/notify/fdinfo.c 中 inotify_fdinfo 的补丁冲突
+          # 4. 还原被 fuzz 破坏的 fs/notify/fdinfo.c，并精准注入 SUSFS 隐藏逻辑
+          git checkout -- fs/notify/fdinfo.c
+          rm -f fs/notify/fdinfo.c.rej fs/notify/fdinfo.c.orig
           python3 - << 'EOF'
           with open("fs/notify/fdinfo.c", "r") as f:
               content = f.read()
-          if "susfs_is_current_non_root_user_app_proc" not in content and "inotify_fdinfo(" in content:
-              # 确保包含 susfs 头文件
-              if "linux/susfs_def.h" not in content:
-                  content = '#include <linux/susfs_def.h>\n' + content
-              # 在 inotify_fdinfo 函数内注入 SUSFS 隐藏逻辑
-              target = "inode = igrab(mark->connector->obj);"
-              patch_code = """inode = igrab(mark->connector->obj);
+
+          content = '#include <linux/susfs_def.h>\n' + content
+          marker = "static void inotify_fdinfo("
+          parts = content.split(marker, 1)
+          if len(parts) == 2:
+              target = "if (inode) {"
+              inject = """if (inode) {
           #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-          \tif (inode && susfs_is_current_non_root_user_app_proc()) {
+          \tif (susfs_is_current_non_root_user_app_proc()) {
           \t\tif (unlikely(inode->i_state & INODE_STATE_SUS_MOUNT)) {
           \t\t\tiput(inode);
           \t\t\treturn;
           \t\t}
           \t}
           #endif"""
-              if target in content:
-                  content = content.replace(target, patch_code, 1)
-                  with open("fs/notify/fdinfo.c", "w") as f:
-                      f.write(content)
-                  print("Successfully patched fs/notify/fdinfo.c for MTK 4.19!")
+              parts[1] = parts[1].replace(target, inject, 1)
+              with open("fs/notify/fdinfo.c", "w") as f:
+                  f.write(parts[0] + marker + parts[1])
+              print("Cleanly patched fs/notify/fdinfo.c!")
           EOF
 
-          # 5. 为 BakaSU 打入 SUSFS 适配补丁
+          # 5. 打印剩余冲突文件（如有）
+          echo "=== 检查剩余 SUSFS 补丁冲突 (.rej) ==="
+          find . -name "*.rej" -exec echo "--- {} ---" \; -exec cat {} \;
+
+          # 6. 为 BakaSU 打入 SUSFS 适配补丁
           cd drivers/kernelsu
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/extra_tools/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" || true
           cd ../..
@@ -154,8 +153,6 @@ jobs:
           sed -i 's/CONFIG_MTK_DA260B.*/# CONFIG_MTK_DA260B is not set/g' arch/arm64/configs/target_defconfig
 
       - name: Compile Kernel (Image.gz)
-        id: compile
-        continue-on-error: true
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
@@ -176,7 +173,6 @@ jobs:
           fi
 
       - name: Repack Boot Image with Magiskboot (Per Docx Spec)
-        if: steps.compile.outcome == 'success' && hashFiles('kernel/out/arch/arm64/boot/Image.gz') != ''
         run: |
           mkdir -p repack && cd repack
           cp ../stock_boot.img boot.img
@@ -214,7 +210,6 @@ jobs:
           ./magiskboot repack boot.img ../new-boot.img
 
       - name: Upload new-boot.img to Release
-        if: hashFiles('new-boot.img') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
