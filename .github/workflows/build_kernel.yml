@@ -84,34 +84,34 @@ jobs:
           # 3. 应用 SUSFS 内核补丁
           patch -p1 --fuzz=3 < ../extra_tools/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
 
-          # 4. 还原被 fuzz 破坏的 fs/notify/fdinfo.c，并精准注入 SUSFS 隐藏逻辑
+          # 4. 彻底修复 MTK 4.19 fs/notify/fdinfo.c（补全 susfs.h 头文件，避免 C90 变量声明顺序警告）
           git checkout -- fs/notify/fdinfo.c
           rm -f fs/notify/fdinfo.c.rej fs/notify/fdinfo.c.orig
           python3 - << 'EOF'
           with open("fs/notify/fdinfo.c", "r") as f:
               content = f.read()
 
-          content = '#include <linux/susfs_def.h>\n' + content
+          content = '#include <linux/susfs.h>\n#include <linux/susfs_def.h>\n' + content
           marker = "static void inotify_fdinfo("
           parts = content.split(marker, 1)
           if len(parts) == 2:
-              target = "if (inode) {"
-              inject = """if (inode) {
-          #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+              target = "show_mark_fhandle(m, inode);"
+              inject = """#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
           \tif (susfs_is_current_non_root_user_app_proc()) {
           \t\tif (unlikely(inode->i_state & INODE_STATE_SUS_MOUNT)) {
           \t\t\tiput(inode);
           \t\t\treturn;
           \t\t}
           \t}
-          #endif"""
+          #endif
+          \t\tshow_mark_fhandle(m, inode);"""
               parts[1] = parts[1].replace(target, inject, 1)
               with open("fs/notify/fdinfo.c", "w") as f:
                   f.write(parts[0] + marker + parts[1])
-              print("Cleanly patched fs/notify/fdinfo.c!")
+              print("Cleanly patched fs/notify/fdinfo.c without warnings!")
           EOF
 
-          # 5. 打印剩余冲突文件（如有）
+          # 5. 检查剩余冲突文件
           echo "=== 检查剩余 SUSFS 补丁冲突 (.rej) ==="
           find . -name "*.rej" -exec echo "--- {} ---" \; -exec cat {} \;
 
