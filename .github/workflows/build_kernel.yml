@@ -7,14 +7,17 @@ on:
       - '.github/workflows/build_kernel.yml'
       - 'stock_config'
 
-# 授予工作流读写 Release 的权限（私有仓库必需）
 permissions:
   contents: write
 
 env:
   ARCH: arm64
   SUBARCH: arm64
-  RELEASE_TAG: v1.0 # 请确保与你上传 stock_boot.img 的 Release 标签一致
+  RELEASE_TAG: v1.0
+  GH: "https://github.com"
+  GL: "https://gitlab.com"
+  RAW_GH: "https://githubusercontent.com"
+  AOSP: "https://googlesource.com"
 
 jobs:
   build:
@@ -39,15 +42,15 @@ jobs:
 
       - name: Clone Generic MT6765/MT6762 4.19.191 Kernel Source
         run: |
-          git clone --depth=1 -b 4.19.191_mt6765 https://github.com kernel
+          git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel
 
       - name: Download Toolchains (Clang 11 & GCC 4.9)
         run: |
           mkdir -p toolchains
-          git clone --depth=1 https://github.com toolchains/gcc64
-          git clone --depth=1 https://github.com toolchains/gcc32
+          git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
+          git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
           mkdir -p toolchains/clang
-          curl -L https://googlesource.com -o clang.tar.gz
+          curl -L "${AOSP}/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-release/clang-r383902b.tar.gz" -o clang.tar.gz
           tar -xzf clang.tar.gz -C toolchains/clang
           rm clang.tar.gz
 
@@ -55,10 +58,10 @@ jobs:
         working-directory: kernel
         run: |
           # 1. 接入 BakaSU
-          curl -LSs "https://githubusercontent.com" | bash -s main
+          curl -LSs "${RAW_GH}/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
 
           # 2. 拉取 SUSFS 4.19 补丁并复制文件
-          git clone --depth=1 -b kernel-4.19 https://gitlab.com ../susfs4ksu
+          git clone --depth=1 -b kernel-4.19 "${GL}/simonpunk/susfs4ksu.git" ../susfs4ksu
           cp -r ../susfs4ksu/kernel_patches/fs/* fs/
           cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
 
@@ -95,7 +98,7 @@ jobs:
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           EOF
 
-          # 剥离已知闭源定制外设驱动（包含你设备上的 axs_ts 触摸驱动）
+          # 剥离已知闭源定制外设驱动
           sed -i 's/CONFIG_TOUCHSCREEN_AXS.*/# CONFIG_TOUCHSCREEN_AXS is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_LCM_PANEL_ST7701S.*/# CONFIG_LCM_PANEL_ST7701S is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_TOUCHSCREEN_MTK_CTS.*/# CONFIG_TOUCHSCREEN_MTK_CTS is not set/g' arch/arm64/configs/target_defconfig
@@ -121,7 +124,7 @@ jobs:
           cp ../kernel/out/arch/arm64/boot/Image.gz .
 
           # 下载预编译的 x86_64 magiskboot
-          curl -L https://github.com -o magisk.zip
+          curl -L "${GH}/topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk" -o magisk.zip
           unzip -p magisk.zip lib/x86_64/libmagiskboot.so > magiskboot
           chmod +x magiskboot
 
