@@ -37,24 +37,34 @@ jobs:
         run: |
           gh release download "$RELEASE_TAG" -p "stock_boot.img" -D .
 
-      # 1. 缓存干净的内核源码与工具链（以后重跑跳过重复克隆）
-      - name: Cache Kernel Source & Toolchains
-        id: cache-deps
+      # 1. 独立缓存内核源码
+      - name: Cache Kernel Source
+        id: cache-kernel
         uses: actions/cache@v4
         with:
-          path: |
-            kernel_clean
-            toolchains
-          key: mt6765-4.19-deps-v1
+          path: kernel_clean
+          key: mt6765-4.19-source-v1
 
-      - name: Clone Kernel & Toolchains (Only on Cache Miss)
-        if: steps.cache-deps.outputs.cache-hit != 'true'
+      - name: Clone Kernel Source (Only on Cache Miss)
+        if: steps.cache-kernel.outputs.cache-hit != 'true'
         run: |
           git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel_clean
+
+      # 2. 独立缓存编译工具链（Clang 11.0.2 r383902b + GCC 4.9）
+      - name: Cache Toolchains
+        id: cache-toolchains
+        uses: actions/cache@v4
+        with:
+          path: toolchains
+          key: mt6765-4.19-toolchains-v1
+
+      - name: Clone Toolchains (Only on Cache Miss)
+        if: steps.cache-toolchains.outputs.cache-hit != 'true'
+        run: |
           mkdir -p toolchains
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
-          git clone --depth=1 -b 11.0 "${GH}/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-r383902b.git" toolchains/clang
+          git clone --depth=1 "${GH}/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-6573524.git" toolchains/clang
 
       # 从干净缓存复制一份工作目录，保证每次打补丁都是全新干净的源码
       - name: Prepare Clean Kernel Workspace
