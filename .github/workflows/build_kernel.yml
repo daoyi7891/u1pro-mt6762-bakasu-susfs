@@ -292,25 +292,7 @@ jobs:
                   f.write(reboot_c)
           EOF
 
-          # 直接用 Shell 追加兼容函数到 include/linux/susfs.h（无缩进风险）
-          cat << 'EOF' >> include/linux/susfs.h
-          #include <linux/cred.h>
-          #ifndef susfs_is_current_proc_no_su
-          static inline bool susfs_is_current_proc_no_su(void) { return current_uid().val != 0; }
-          #endif
-          #ifndef susfs_set_current_proc_no_su
-          static inline void susfs_set_current_proc_no_su(void) {}
-          #endif
-          #ifndef susfs_set_i_state_on_external_dir
-          static inline void susfs_set_i_state_on_external_dir(void __user **user_info) {}
-          #endif
-          #ifndef susfs_add_sus_path_loop
-          static inline void susfs_add_sus_path_loop(void __user **user_info) {}
-          #endif
-          #ifndef susfs_is_boot_completed_triggered
-          static inline bool susfs_is_boot_completed_triggered(void) { return true; }
-          #endif
-          EOF
+          sed -i '1i #include <linux/cred.h>\nstatic inline bool susfs_is_current_proc_no_su(void) { return current_uid().val != 0; }\nstatic inline void susfs_set_current_proc_no_su(void) {}\n' drivers/kernelsu/feature/sucompat.c
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
         working-directory: kernel
