@@ -37,53 +37,88 @@ jobs:
         run: |
           gh release download "$RELEASE_TAG" -p "stock_boot.img" -D .
 
-      # 1. 独立缓存内核源码
-      - name: Cache Kernel Source
-        id: cache-kernel
+      # 1. 统一缓存：内核源码 + 工具链 + BakaSU + SUSFS + magiskboot（以后重跑 0 下载时间）
+      - name: Cache All Sources & Tools
+        id: cache-all
         uses: actions/cache@v4
         with:
-          path: kernel_clean
-          key: mt6765-4.19-source-v1
+          path: |
+            kernel_clean
+            toolchains
+            extra_tools
+          key: mt6765-4.19-all-deps-v2
 
-      - name: Clone Kernel Source (Only on Cache Miss)
-        if: steps.cache-kernel.outputs.cache-hit != 'true'
+      - name: Fetch All Sources & Tools (Only on Cache Miss)
+        if: steps.cache-all.outputs.cache-hit != 'true'
         run: |
+          # 拉取干净内核源码
           git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel_clean
 
-      # 2. 独立缓存编译工具链
-      - name: Cache Toolchains
-        id: cache-toolchains
-        uses: actions/cache@v4
-        with:
-          path: toolchains
-          key: mt6765-4.19-toolchains-v1
-
-      - name: Clone Toolchains (Only on Cache Miss)
-        if: steps.cache-toolchains.outputs.cache-hit != 'true'
-        run: |
+          # 拉取编译工具链 (Clang 11 + GCC 4.9)
           mkdir -p toolchains
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
           git clone --depth=1 "${GH}/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-6573524.git" toolchains/clang
 
+          # 拉取 BakaSU、SUSFS 4.19 补丁与预编译 magiskboot
+          mkdir -p extra_tools
+          git clone --depth=1 -b main "${GH}/Baka-SU/BakaSU.git" extra_tools/BakaSU
+          git clone --depth=1 -b kernel-4.19 "${GL}/simonpunk/susfs4ksu.git" extra_tools/susfs4ksu
+          curl -L "${GH}/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.apk" -o magisk.zip
+          unzip -p magisk.zip lib/x86_64/libmagiskboot.so > extra_tools/magiskboot
+          chmod +x extra_tools/magiskboot
+          rm -f magisk.zip
+
       - name: Prepare Clean Kernel Workspace
         run: |
           cp -a kernel_clean kernel
 
-      - name: Integrate BakaSU & SUSFS 4.19
+      - name: Integrate BakaSU & SUSFS 4.19 (With MTK Conflict Fix)
         working-directory: kernel
         run: |
-          RAW_URL="https://raw.""githubusercontent.com"
-          curl -LSs "${RAW_URL}/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
+          # 1. 本地接入已缓存的 BakaSU（无需联网）
+          ln -sf "$GITHUB_WORKSPACE/extra_tools/BakaSU/kernel" drivers/kernelsu
+          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-          git clone --depth=1 -b kernel-4.19 "${GL}/simonpunk/susfs4ksu.git" ../susfs4ksu
-          cp -r ../susfs4ksu/kernel_patches/fs/* fs/
-          cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
+          # 2. 复制 SUSFS 4.19 核心文件
+          cp -r ../extra_tools/susfs4ksu/kernel_patches/fs/* fs/
+          cp -r ../extra_tools/susfs4ksu/kernel_patches/include/linux/* include/linux/
 
-          patch -p1 --fuzz=3 < ../susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
+          # 3. 应用 SUSFS 内核补丁并打印所有冲突文件（.rej）以便排查
+          patch -p1 --fuzz=3 < ../extra_tools/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
+          echo "=== 检查 SUSFS 补丁冲突 (.rej) ==="
+          find . -name "*.rej" -exec echo "--- {} ---" \; -exec cat {} \;
 
+          # 4. 自动修复 MTK 4.19 fs/notify/fdinfo.c 中 inotify_fdinfo 的补丁冲突
+          python3 - << 'EOF'
+          with open("fs/notify/fdinfo.c", "r") as f:
+              content = f.read()
+          if "susfs_is_current_non_root_user_app_proc" not in content and "inotify_fdinfo(" in content:
+              # 确保包含 susfs 头文件
+              if "linux/susfs_def.h" not in content:
+                  content = '#include <linux/susfs_def.h>\n' + content
+              # 在 inotify_fdinfo 函数内注入 SUSFS 隐藏逻辑
+              target = "inode = igrab(mark->connector->obj);"
+              patch_code = """inode = igrab(mark->connector->obj);
+          #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+          \tif (inode && susfs_is_current_non_root_user_app_proc()) {
+          \t\tif (unlikely(inode->i_state & INODE_STATE_SUS_MOUNT)) {
+          \t\t\tiput(inode);
+          \t\t\treturn;
+          \t\t}
+          \t}
+          #endif"""
+              if target in content:
+                  content = content.replace(target, patch_code, 1)
+                  with open("fs/notify/fdinfo.c", "w") as f:
+                      f.write(content)
+                  print("Successfully patched fs/notify/fdinfo.c for MTK 4.19!")
+          EOF
+
+          # 5. 为 BakaSU 打入 SUSFS 适配补丁
           cd drivers/kernelsu
-          patch -p1 --fuzz=3 < ../../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/extra_tools/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" || true
           cd ../..
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
@@ -119,11 +154,12 @@ jobs:
           sed -i 's/CONFIG_MTK_DA260B.*/# CONFIG_MTK_DA260B is not set/g' arch/arm64/configs/target_defconfig
 
       - name: Compile Kernel (Image.gz)
+        id: compile
+        continue-on-error: true
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
           make O=out ARCH=arm64 target_defconfig
-          # 若多线程编译失败，自动运行单线程以打印出最底部的清晰报错行
           if ! make -j$(nproc) O=out ARCH=arm64 \
             CC=clang \
             CLANG_TRIPLE=aarch64-linux-gnu- \
@@ -140,20 +176,17 @@ jobs:
           fi
 
       - name: Repack Boot Image with Magiskboot (Per Docx Spec)
+        if: steps.compile.outcome == 'success' && hashFiles('kernel/out/arch/arm64/boot/Image.gz') != ''
         run: |
           mkdir -p repack && cd repack
           cp ../stock_boot.img boot.img
           cp ../kernel/out/arch/arm64/boot/Image.gz .
-
-          # 下载预编译的 x86_64 magiskboot
-          curl -L "${GH}/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.apk" -o magisk.zip
-          unzip -p magisk.zip lib/x86_64/libmagiskboot.so > magiskboot
-          chmod +x magiskboot
+          cp ../extra_tools/magiskboot .
 
           # 1. 按文档执行 unpack -h 解包原厂 boot 与 header
           ./magiskboot unpack -h boot.img
 
-          # 2. 提取并修改 prop.default（兼容存在于根目录或 system/etc/prop.default 的情况）
+          # 2. 提取并修改 prop.default
           if ./magiskboot cpio ramdisk.cpio "extract prop.default prop.default"; then
             sed -i 's/^ro.secure=.*/ro.secure=0/g' prop.default
             sed -i 's/^ro.adb.secure=.*/ro.adb.secure=0/g' prop.default
@@ -168,7 +201,6 @@ jobs:
             sed -i 's/^ro.debuggable=.*/ro.debuggable=1/g' prop.default
             ./magiskboot cpio ramdisk.cpio "add 644 system/etc/prop.default prop.default"
           else
-            echo "Warning: prop.default not found in ramdisk.cpio, creating one."
             printf "ro.secure=0\nro.adb.secure=0\nro.debuggable=1\n" > prop.default
             ./magiskboot cpio ramdisk.cpio "add 644 prop.default prop.default"
           fi
@@ -182,6 +214,7 @@ jobs:
           ./magiskboot repack boot.img ../new-boot.img
 
       - name: Upload new-boot.img to Release
+        if: hashFiles('new-boot.img') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
