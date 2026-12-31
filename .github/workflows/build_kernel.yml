@@ -1,1 +1,137 @@
+name: Build MT6762/MT6765 4.19.191 Kernel (BakaSU + SUSFS)
 
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build_kernel.yml'
+      - 'stock_config'
+
+# 授予工作流读写 Release 的权限（私有仓库必需）
+permissions:
+  contents: write
+
+env:
+  ARCH: arm64
+  SUBARCH: arm64
+  RELEASE_TAG: v1.0 # 请确保与你上传 stock_boot.img 的 Release 标签一致
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout User Repo
+        uses: actions/checkout@v4
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git gnupg gperf \
+            imagemagick libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
+            lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 cpio
+
+      - name: Download stock_boot.img from Private Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$RELEASE_TAG" -p "stock_boot.img" -D .
+          ls -lh stock_boot.img
+
+      - name: Clone Generic MT6765/MT6762 4.19.191 Kernel Source
+        run: |
+          git clone --depth=1 -b 4.19.191_mt6765 https://github.com kernel
+
+      - name: Download Toolchains (Clang 11 & GCC 4.9)
+        run: |
+          mkdir -p toolchains
+          git clone --depth=1 https://github.com toolchains/gcc64
+          git clone --depth=1 https://github.com toolchains/gcc32
+          mkdir -p toolchains/clang
+          curl -L https://googlesource.com -o clang.tar.gz
+          tar -xzf clang.tar.gz -C toolchains/clang
+          rm clang.tar.gz
+
+      - name: Integrate BakaSU & SUSFS 4.19
+        working-directory: kernel
+        run: |
+          # 1. 接入 BakaSU
+          curl -LSs "https://githubusercontent.com" | bash -s main
+
+          # 2. 拉取 SUSFS 4.19 补丁并复制文件
+          git clone --depth=1 -b kernel-4.19 https://gitlab.com ../susfs4ksu
+          cp -r ../susfs4ksu/kernel_patches/fs/* fs/
+          cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
+
+          # 3. 应用 SUSFS 内核补丁
+          patch -p1 --fuzz=3 < ../susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
+
+          # 4. 为 BakaSU 打入 SUSFS 适配补丁
+          cd drivers/kernelsu
+          patch -p1 --fuzz=3 < ../../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          cd ../..
+
+      - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
+        working-directory: kernel
+        run: |
+          cp ../stock_config arch/arm64/configs/target_defconfig
+
+          # 启用 BakaSU 与 SUSFS 核心选项，关闭 KPROBES
+          cat << 'EOF' >> arch/arm64/configs/target_defconfig
+          CONFIG_KSU=y
+          # CONFIG_KPROBES is not set
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          EOF
+
+          # 剥离已知闭源定制外设驱动（包含你设备上的 axs_ts 触摸驱动）
+          sed -i 's/CONFIG_TOUCHSCREEN_AXS.*/# CONFIG_TOUCHSCREEN_AXS is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_LCM_PANEL_ST7701S.*/# CONFIG_LCM_PANEL_ST7701S is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_TOUCHSCREEN_MTK_CTS.*/# CONFIG_TOUCHSCREEN_MTK_CTS is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_CHARGER_ETA696.*/# CONFIG_CHARGER_ETA696 is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_MTK_DA260B.*/# CONFIG_MTK_DA260B is not set/g' arch/arm64/configs/target_defconfig
+
+      - name: Compile Kernel (Image.gz)
+        working-directory: kernel
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
+          make O=out ARCH=arm64 target_defconfig
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            Image.gz
+
+      - name: Repack Boot Image with Magiskboot
+        run: |
+          mkdir -p repack && cd repack
+          cp ../stock_boot.img boot.img
+          cp ../kernel/out/arch/arm64/boot/Image.gz .
+
+          # 下载预编译的 x86_64 magiskboot
+          curl -L https://github.com -o magisk.zip
+          unzip -p magisk.zip lib/x86_64/libmagiskboot.so > magiskboot
+          chmod +x magiskboot
+
+          # 解包原厂 boot，仅替换 kernel，保留原厂 ramdisk 与 dtb
+          ./magiskboot unpack boot.img
+          mv -f Image.gz kernel
+          ./magiskboot repack boot.img ../new-boot.img
+
+      - name: Upload new-boot.img to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$RELEASE_TAG" new-boot.img --clobber
