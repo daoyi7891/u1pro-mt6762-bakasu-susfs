@@ -290,6 +290,27 @@ jobs:
               )
               with open("kernel/reboot.c", "w") as f:
                   f.write(reboot_c)
+
+          # 8) 补齐最新 BakaSU 与 SUSFS 4.19 之间的接口兼容与兜底声明
+          with open("include/linux/susfs.h", "r") as f:
+              susfs_h = f.read()
+          compat = ""
+          if "susfs_is_current_proc_no_su" not in susfs_h:
+              if "susfs_is_current_proc_su(" in susfs_h:
+                  compat += "\n#define susfs_is_current_proc_no_su() (!susfs_is_current_proc_su())\n#define susfs_set_current_proc_no_su() susfs_set_current_proc_su(false)\n"
+              else:
+                  compat += "\nstatic inline bool susfs_is_current_proc_no_su(void) { return current_uid().val != 0; }\nstatic inline void susfs_set_current_proc_no_su(void) {}\n"
+          if "susfs_set_i_state_on_external_dir" not in susfs_h:
+              compat += "\nstatic inline void susfs_set_i_state_on_external_dir(void __user **user_info) {}\n"
+          if "susfs_add_sus_path_loop" not in susfs_h:
+              compat += "\nstatic inline void susfs_add_sus_path_loop(void __user **user_info) {}\n"
+          if "susfs_is_boot_completed_triggered" not in susfs_h:
+              compat += "\nstatic inline bool susfs_is_boot_completed_triggered(void) { return true; }\n"
+          if compat:
+              susfs_h += compat
+              with open("include/linux/susfs.h", "w") as f:
+                  f.write(susfs_h)
+
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
