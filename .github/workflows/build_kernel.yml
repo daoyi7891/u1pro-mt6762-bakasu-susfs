@@ -172,29 +172,102 @@ jobs:
                   f.write(target_text)
           EOF
 
-          # 7. 确保 kernel/sys.c 包含 BakaSU 检查所需的 ksu_handle_setresuid hook
+          # 7. 一次性检查并补全 BakaSU inline_hook_check.mk 所需的全部 6 个 Hook 点
           python3 - << 'EOF'
           import re
-          with open("kernel/sys.c", "r") as f:
-              sys_c = f.read()
-          if "ksu_handle_setresuid" not in sys_c:
-              hook_decl = """#ifdef CONFIG_KSU_SUSFS
-          extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);
+
+          def patch_file(path, check_str, func_regex, decl, call):
+              with open(path, "r") as f:
+                  txt = f.read()
+              if check_str in txt:
+                  print(f"[OK] {check_str} already in {path}")
+                  return
+              new_txt, count = re.subn(func_regex, decl + r'\1\n' + call, txt, count=1)
+              if count > 0:
+                  with open(path, "w") as f:
+                      f.write(new_txt)
+                  print(f"[INJECTED] {check_str} into {path}")
+              else:
+                  print(f"[WARN] Could not match anchor in {path} for {check_str}")
+
+          # 1) kernel/sys.c -> ksu_handle_setresuid
+          patch_file(
+              "kernel/sys.c",
+              "ksu_handle_setresuid",
+              r'(long\s+__sys_setresuid\s*\(\s*uid_t\s+ruid\s*,\s*uid_t\s+euid\s*,\s*uid_t\s+suid\s*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\t(void)ksu_handle_setresuid(ruid, euid, suid);\n#endif"
+          )
+
+          # 2) fs/exec.c -> ksu_handle_execveat & ksu_handle_execveat_sucompat
+          with open("fs/exec.c", "r") as f:
+              exec_c = f.read()
+          if "ksu_handle_execveat" not in exec_c:
+              decl = """#ifdef CONFIG_KSU_SUSFS
+          extern bool ksu_execveat_hook __read_mostly;
+          extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
+          extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
           #endif
           """
-              hook_call = """#ifdef CONFIG_KSU_SUSFS
-          \t(void)ksu_handle_setresuid(ruid, euid, suid);
-          #endif
-          """
-              sys_c = re.sub(
-                  r'(long\s+__sys_setresuid\s*\(\s*uid_t\s+ruid\s*,\s*uid_t\s+euid\s*,\s*uid_t\s+suid\s*\)\s*\{)',
-                  hook_decl + r'\1\n' + hook_call,
-                  sys_c,
+              call = """#ifdef CONFIG_KSU_SUSFS
+          \tif (unlikely(ksu_execveat_hook))
+          \t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+          \telse
+          \t\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
+          #endif"""
+              # 匹配 4.19 的 __do_execve_file 或 do_execveat_common
+              exec_c, cnt = re.subn(
+                  r'(static\s+int\s+__do_execve_file\s*\([^{]+\{)',
+                  decl + r'\1\n' + call,
+                  exec_c,
                   count=1
               )
-              with open("kernel/sys.c", "w") as f:
-                  f.write(sys_c)
-              print("Injected ksu_handle_setresuid into kernel/sys.c!")
+              if cnt == 0:
+                  exec_c = re.sub(
+                      r'(static\s+int\s+do_execveat_common\s*\([^{]+\{)',
+                      decl + r'\1\n' + call,
+                      exec_c,
+                      count=1
+                  )
+              with open("fs/exec.c", "w") as f:
+                  f.write(exec_c)
+              print("[INJECTED] ksu_handle_execveat into fs/exec.c")
+
+          # 3) fs/open.c -> ksu_handle_faccessat
+          patch_file(
+              "fs/open.c",
+              "ksu_handle_faccessat",
+              r'(long\s+do_faccessat\s*\(\s*int\s+dfd\s*,\s*const\s+char\s+__user\s*\*\s*filename\s*,\s*int\s+mode\s*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif"
+          )
+
+          # 4) fs/stat.c -> ksu_handle_stat
+          patch_file(
+              "fs/stat.c",
+              "ksu_handle_stat",
+              r'(int\s+vfs_statx\s*\(\s*int\s+dfd\s*,\s*const\s+char\s+__user\s*\*\s*filename\s*,\s*int\s+flags\s*,\s*struct\s+kstat\s*\*\s*stat\s*,\s*u32\s+request_mask\s*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif"
+          )
+
+          # 5) fs/read_write.c -> ksu_handle_vfs_read
+          patch_file(
+              "fs/read_write.c",
+              "ksu_handle_vfs_read",
+              r'(ssize_t\s+vfs_read\s*\(\s*struct\s+file\s*\*\s*file\s*,\s*char\s+__user\s*\*\s*buf\s*,\s*size_t\s+count\s*,\s*loff_t\s*\*\s*pos\s*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tif (unlikely(ksu_vfs_read_hook))\n\t\tksu_handle_vfs_read(&file, &buf, &count, &pos);\n#endif"
+          )
+
+          # 6) drivers/input/input.c -> ksu_handle_input_handle_event
+          patch_file(
+              "drivers/input/input.c",
+              "ksu_handle_input_handle_event",
+              r'(static\s+void\s+input_handle_event\s*\(\s*struct\s+input_dev\s*\*\s*dev\s*,\s*unsigned\s+int\s+type\s*,\s*unsigned\s+int\s+code\s*,\s*int\s+value\s*\)\s*\{)',
+              "#ifdef CONFIG_KSU_SUSFS\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n",
+              "#ifdef CONFIG_KSU_SUSFS\n\tif (unlikely(ksu_input_hook))\n\t\tksu_handle_input_handle_event(&type, &code, &value);\n#endif"
+          )
           EOF
 
       - name: Configure Kernel (Merge Stock Config & Disable Missing ODM Drivers)
