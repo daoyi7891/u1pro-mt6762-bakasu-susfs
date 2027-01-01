@@ -1,7 +1,12 @@
 name: Build MT6765 Kernel (Manual Hook + SUSFS)
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [ main, master ] # 每次 Push 自动触发编译
+  workflow_dispatch:           # 同时保留手动触发按钮
+
+permissions:
+  contents: write              # 赋予工作流自动发布 Release 的权限
 
 jobs:
   build:
