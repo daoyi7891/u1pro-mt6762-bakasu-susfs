@@ -331,7 +331,7 @@ jobs:
           sed -i 's/static unsigned int latest_granting;/unsigned int latest_granting;/g' security/selinux/ss/services.c
 
           # 4. 保持跳过编译前检查脚本
-          : > drivers/kernelsu/tools/static_export_check.mk
+          : > drivers/kernelsu/tools/static_export_check.mk 2>/dev/null || true
 
       - name: Compile Kernel (Image.gz)
         working-directory: kernel
