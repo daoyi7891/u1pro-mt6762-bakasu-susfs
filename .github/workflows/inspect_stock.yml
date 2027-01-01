@@ -30,12 +30,17 @@ jobs:
       - name: Extract DTB & Kernel Info
         run: |
           ./magiskboot unpack stock_boot.img
+          ls -la
           mkdir -p out_info
-          if [ -f dtb ]; then
-            dtc -I dtb -O dts -o out_info/stock_dtb.dts dtb 2>/dev/null || true
+          DTB_FILE=$(ls *dtb* 2>/dev/null | head -n 1)
+          if [ -n "$DTB_FILE" ]; then
+            dtc -I dtb -O dts -o out_info/stock_dtb.dts "$DTB_FILE" 2>/dev/null || true
           fi
-          zcat kernel 2>/dev/null | strings | grep -E "Linux version 4\.19|st7701s|axs_ts|eta696|k62v1" | head -n 60 > out_info/kernel_strings.txt
-          grep -iE "model|compatible|reg =|ramoops|watchdog|lcm|touch|axs|eta696" out_info/stock_dtb.dts | head -n 120 > out_info/dtb_summary.txt || true
+          ./magiskboot decompress kernel kernel_raw 2>/dev/null || cp kernel kernel_raw
+          strings kernel_raw | grep -E "Linux version 4\.19|st7701s|axs_ts|eta696|k62v1|mt676" | head -n 80 > out_info/kernel_strings.txt
+          if [ -f out_info/stock_dtb.dts ]; then
+            grep -iE "model|compatible|reg =|ramoops|watchdog|lcm|touch|axs|eta696|memory" out_info/stock_dtb.dts | head -n 150 > out_info/dtb_summary.txt || true
+          fi
           cat out_info/kernel_strings.txt
           echo "=== DTB SUMMARY ==="
           cat out_info/dtb_summary.txt
