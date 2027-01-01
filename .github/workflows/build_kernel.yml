@@ -297,6 +297,15 @@ jobs:
           sed -i 's/CONFIG_CUSTOM_KERNEL_IMGSENSOR=.*/CONFIG_CUSTOM_KERNEL_IMGSENSOR=""/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_MTK_IMGSENSOR=y/# CONFIG_MTK_IMGSENSOR is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_KPROBES=y/# CONFIG_KPROBES is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_DEBUG_INFO=y/# CONFIG_DEBUG_INFO is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_SLUB_DEBUG=y/# CONFIG_SLUB_DEBUG is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_FTRACE=y/# CONFIG_FTRACE is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_FUNCTION_TRACER=y/# CONFIG_FUNCTION_TRACER is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_DYNAMIC_FTRACE=y/# CONFIG_DYNAMIC_FTRACE is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_STACK_TRACER=y/# CONFIG_STACK_TRACER is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_ENABLE_DEFAULT_TRACERS=y/# CONFIG_ENABLE_DEFAULT_TRACERS is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_KALLSYMS_ALL=y/# CONFIG_KALLSYMS_ALL is not set/g' arch/arm64/configs/target_defconfig
+          echo 'CONFIG_CC_OPTIMIZE_FOR_SIZE=y' >> arch/arm64/configs/target_defconfig
 
       - name: Compile Kernel (Image.gz)
         working-directory: kernel
@@ -315,19 +324,7 @@ jobs:
           cp ../kernel/out/arch/arm64/boot/Image.gz .
           cp ../extra_tools/magiskboot .
           ./magiskboot unpack boot.img
-
-          python3 - << 'EOF'
-          orig = open("kernel", "rb").read()
-          idx = orig.rfind(b"\xd0\x0d\xfe\xed")
-          new_k = open("Image.gz", "rb").read()
-          if idx != -1 and (len(orig) - idx) < 1048576:
-              print(f"Found real appended DTB at offset {idx}, size={len(orig)-idx} bytes.")
-              open("kernel", "wb").write(new_k + orig[idx:])
-          else:
-              print(f"Warning: rfind offset={idx}, total={len(orig)}. Using pure Image.gz")
-              open("kernel", "wb").write(new_k)
-          EOF
-
+          mv -f Image.gz kernel
           ./magiskboot repack boot.img ../new-boot.img
 
       - name: Upload new-boot.img to Release
