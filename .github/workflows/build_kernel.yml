@@ -308,7 +308,8 @@ jobs:
           sed -i 's/static void context_struct_compute_av(/void context_struct_compute_av(/g' security/selinux/ss/services.c
           sed -i 's/static DEFINE_RWLOCK(policy_rwlock);/DEFINE_RWLOCK(policy_rwlock);/g' security/selinux/ss/services.c
           sed -i 's/static unsigned int latest_granting;/unsigned int latest_granting;/g' security/selinux/ss/services.c
-          : > drivers/kernelsu/tools/static_export_check.mk
+          rm -f drivers/kernelsu/tools/static_export_check.mk
+
 
       - name: Compile Kernel (Image.gz)
         working-directory: kernel
