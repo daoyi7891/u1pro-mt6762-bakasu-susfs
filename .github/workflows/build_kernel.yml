@@ -310,7 +310,6 @@ jobs:
           sed -i 's/static unsigned int latest_granting;/unsigned int latest_granting;/g' security/selinux/ss/services.c
           rm -f drivers/kernelsu/tools/static_export_check.mk
 
-
       - name: Compile Kernel (Image.gz)
         working-directory: kernel
         run: |
@@ -319,7 +318,7 @@ jobs:
           make $ARGS target_defconfig
           if ! make -j$(nproc) $ARGS Image.gz; then
             echo "=== 定位具体报错行 ==="
-            make -j1 $ARGS Image.gz
+            make -j2 $ARGS Image.gz
           fi
 
       - name: Repack Boot Image with Magiskboot
