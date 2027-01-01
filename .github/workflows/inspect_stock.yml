@@ -32,18 +32,27 @@ jobs:
           ./magiskboot unpack stock_boot.img
           ls -la
           mkdir -p out_info
-          DTB_FILE=$(ls *dtb* 2>/dev/null | head -n 1)
-          if [ -n "$DTB_FILE" ]; then
-            dtc -I dtb -O dts -o out_info/stock_dtb.dts "$DTB_FILE" 2>/dev/null || true
-          fi
           ./magiskboot decompress kernel kernel_raw 2>/dev/null || cp kernel kernel_raw
-          strings kernel_raw | grep -E "Linux version 4\.19|st7701s|axs_ts|eta696|k62v1|mt676" | head -n 80 > out_info/kernel_strings.txt
-          if [ -f out_info/stock_dtb.dts ]; then
-            grep -iE "model|compatible|reg =|ramoops|watchdog|lcm|touch|axs|eta696|memory" out_info/stock_dtb.dts | head -n 150 > out_info/dtb_summary.txt || true
-          fi
-          cat out_info/kernel_strings.txt
-          echo "=== DTB SUMMARY ==="
-          cat out_info/dtb_summary.txt
+          # 1. 打印原厂内核完整版本字符串与编译环境（最关键的源码匹配依据）
+          strings kernel_raw | grep "Linux version 4\.19" > out_info/version.txt
+          cat out_info/version.txt
+          # 2. 提取屏幕 st7701s_boe、触摸 axs_ts、充电 eta696x 的全部关键字符串
+          strings kernel_raw | grep -iE "st7701|axs_ts|eta696|k62v1|mt676" > out_info/all_hw_strings.txt
+          # 3. 尝试用 python 提取并反编译所有 DTB 块
+          python3 -c '
+          import subprocess
+          for fn in ["dtb", "kernel_dtb"]:
+              try:
+                  d = open(fn, "rb").read()
+                  parts = d.split(b"\xd0\x0d\xfe\xed")
+                  for i, p in enumerate(parts[1:], 1):
+                      open(f"part_{i}.dtb", "wb").write(b"\xd0\x0d\xfe\xed" + p)
+                      subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", f"out_info/dtb_{i}.dts", f"part_{i}.dtb"], stderr=subprocess.DEVNULL)
+              except Exception as e:
+                  pass
+          '
+          ls -lh out_info/
+
 
       - name: Upload Extracted Info
         uses: actions/upload-artifact@v4
