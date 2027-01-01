@@ -253,6 +253,8 @@ jobs:
           sed -i 's/CONFIG_TOUCHSCREEN_MTK_CTS.*/# CONFIG_TOUCHSCREEN_MTK_CTS is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_TOUCHSCREEN_MTK_GT9.*/# CONFIG_TOUCHSCREEN_MTK_GT9 is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_MTK_DA260B.*/# CONFIG_MTK_DA260B is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_CHARGER_ETA696X=y/# CONFIG_CHARGER_ETA696X is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_CUSTOM_KERNEL_IMGSENSOR=.*/CONFIG_CUSTOM_KERNEL_IMGSENSOR=""/g' arch/arm64/configs/target_defconfig
 
       - name: Compile Kernel (Image.gz)
         working-directory: kernel
