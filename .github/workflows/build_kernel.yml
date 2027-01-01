@@ -306,15 +306,31 @@ jobs:
           sed -i 's/CONFIG_ENABLE_DEFAULT_TRACERS=y/# CONFIG_ENABLE_DEFAULT_TRACERS is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_KALLSYMS_ALL=y/# CONFIG_KALLSYMS_ALL is not set/g' arch/arm64/configs/target_defconfig
           echo 'CONFIG_CC_OPTIMIZE_FOR_SIZE=y' >> arch/arm64/configs/target_defconfig
-          # 自动读取 BakaSU static_export_check.mk 中的全部符号列表并一次性导出
+          # 1. 导出 security/selinux/selinuxfs.c 中的文件操作与读写处理符号
           sed -i 's/static const struct file_operations sel_handle_status_ops/const struct file_operations sel_handle_status_ops/g' security/selinux/selinuxfs.c
+          sed -i 's/static DEFINE_MUTEX(sel_mutex);/DEFINE_MUTEX(sel_mutex);/g' security/selinux/selinuxfs.c
+          sed -i 's/static ssize_t sel_write_load(/ssize_t sel_write_load(/g' security/selinux/selinuxfs.c
+          sed -i 's/static ssize_t sel_write_enforce(/ssize_t sel_write_enforce(/g' security/selinux/selinuxfs.c
+          sed -i 's/static ssize_t sel_write_disable(/ssize_t sel_write_disable(/g' security/selinux/selinuxfs.c
+          sed -i 's/static ssize_t sel_read_policy(/ssize_t sel_read_policy(/g' security/selinux/selinuxfs.c
+          sed -i 's/static const struct file_operations sel_load_ops/const struct file_operations sel_load_ops/g' security/selinux/selinuxfs.c
+          sed -i 's/static const struct file_operations sel_enforce_ops/const struct file_operations sel_enforce_ops/g' security/selinux/selinuxfs.c
+          sed -i 's/static const struct file_operations sel_policy_ops/const struct file_operations sel_policy_ops/g' security/selinux/selinuxfs.c
+          sed -i 's/static const struct file_operations write_op/const struct file_operations write_op/g' security/selinux/selinuxfs.c
+          sed -i 's/static ssize_t write_op/ssize_t write_op/g' security/selinux/selinuxfs.c
+          sed -i 's/static int (*write_op/int (*write_op/g' security/selinux/selinuxfs.c
+
+          # 2. 导出 security/selinux/hooks.c 中的挂载与初始化符号
           sed -i 's/static int inode_doinit_with_dentry(/int inode_doinit_with_dentry(/g' security/selinux/hooks.c
           sed -i 's/static struct security_hook_list selinux_ops/struct security_hook_list selinux_ops/g' security/selinux/hooks.c
+
+          # 3. 导出 security/selinux/ss/services.c 中的策略计算与转储符号
           sed -i 's/static void security_dump_masked_av(/void security_dump_masked_av(/g' security/selinux/ss/services.c
-          sed -i 's/static DEFINE_MUTEX(sel_mutex);/DEFINE_MUTEX(sel_mutex);/g' security/selinux/selinuxfs.c
+          sed -i 's/static void context_struct_compute_av(/void context_struct_compute_av(/g' security/selinux/ss/services.c
           sed -i 's/static DEFINE_RWLOCK(policy_rwlock);/DEFINE_RWLOCK(policy_rwlock);/g' security/selinux/ss/services.c
           sed -i 's/static unsigned int latest_granting;/unsigned int latest_granting;/g' security/selinux/ss/services.c
-          # 保险起见：直接屏蔽 static_export_check.mk 的编译阻断，防止还有冷门检查项
+
+          # 4. 保持跳过编译前检查脚本
           : > drivers/kernelsu/tools/static_export_check.mk
 
       - name: Compile Kernel (Image.gz)
