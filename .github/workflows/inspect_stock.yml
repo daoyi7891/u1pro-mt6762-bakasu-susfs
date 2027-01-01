@@ -10,6 +10,9 @@ jobs:
   inspect:
     runs-on: ubuntu-22.04
     steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
       - name: Install tools
         run: |
           sudo apt-get update
@@ -28,13 +31,10 @@ jobs:
         run: |
           ./magiskboot unpack stock_boot.img
           mkdir -p out_info
-          # 1. 反编译原厂 dtb 为可读的 dts 源码，查看厂商魔改的硬件节点
           if [ -f dtb ]; then
             dtc -I dtb -O dts -o out_info/stock_dtb.dts dtb 2>/dev/null || true
           fi
-          # 2. 提取原厂内核精确版本字符串与编译特征
           zcat kernel 2>/dev/null | strings | grep -E "Linux version 4\.19|st7701s|axs_ts|eta696|k62v1" | head -n 60 > out_info/kernel_strings.txt
-          # 3. 提取设备树中的内存、看门狗、屏幕、触摸节点摘要
           grep -iE "model|compatible|reg =|ramoops|watchdog|lcm|touch|axs|eta696" out_info/stock_dtb.dts | head -n 120 > out_info/dtb_summary.txt || true
           cat out_info/kernel_strings.txt
           echo "=== DTB SUMMARY ==="
