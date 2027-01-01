@@ -227,6 +227,9 @@ jobs:
           };
           EOF
           fi
+          if ! grep -q "st7701s_boe_lcm_drv" drivers/misc/mediatek/lcm/mt65xx_lcm_list.c; then
+            sed -i 's/struct LCM_DRIVER \*lcm_driver_list\[\] = {/extern struct LCM_DRIVER st7701s_boe_lcm_drv;\nstruct LCM_DRIVER *lcm_driver_list[] = {\n\t\&st7701s_boe_lcm_drv,/g' drivers/misc/mediatek/lcm/mt65xx_lcm_list.c
+          fi
 
       - name: Patch Kernel Hooks & Configure
         working-directory: kernel
