@@ -23,7 +23,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download v1.0 -p "stock_boot.img" -D .
-          curl -L "https://github.com" -o magisk.zip
+          gh release download -R topjohnwu/Magisk -p "*.apk" -O magisk.zip
           unzip -p magisk.zip lib/x86_64/libmagiskboot.so > magiskboot
           chmod +x magiskboot
 
