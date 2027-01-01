@@ -219,6 +219,7 @@ jobs:
           #include <linux/of.h>
           static int eta696x_probe(struct platform_device *pdev) { return 0; }
           static const struct of_device_id eta696x_of_match[] = {
+              { .compatible = "mediatek,eta696x_chg_driver" },
               { .compatible = "eta,eta696x" }, { .compatible = "mediatek,eta696x" },
               { .compatible = "mediatek,eta6963" }, { .compatible = "mediatek,eta6965" }, {},
           };
