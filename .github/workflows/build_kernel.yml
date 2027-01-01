@@ -94,6 +94,7 @@ jobs:
           s = re.sub(r"(?:extern\s+\w+\s+)?susfs_add_sus_avd_allowed_by_type\s*\([^;]*\)\s*;", "", s, flags=re.S)
           open(p, "w").write(s)
           '
+          grep -q "susfs_extra_works" fs/susfs.c || echo 'unsigned long susfs_extra_works[8] = {0};' >> fs/susfs.c
 
           mkdir -p drivers/input/touchscreen/axs_ts
           printf 'config TOUCHSCREEN_AXS\n\tbool "AXS Touchscreen Driver"\n\tdefault y\n' > drivers/input/touchscreen/axs_ts/Kconfig
