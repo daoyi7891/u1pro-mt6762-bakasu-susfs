@@ -316,16 +316,15 @@ jobs:
           cp ../extra_tools/magiskboot .
           ./magiskboot unpack boot.img
 
-          # 从原厂 kernel 末尾自动提取原厂 DTB，并拼接到新编译的 Image.gz 末尾
           python3 - << 'EOF'
           orig = open("kernel", "rb").read()
-          idx = orig.find(b"\xd0\x0d\xfe\xed")
+          idx = orig.rfind(b"\xd0\x0d\xfe\xed")
           new_k = open("Image.gz", "rb").read()
-          if idx != -1:
-              print(f"Found stock DTB at offset {idx}, size={len(orig)-idx} bytes. Appending...")
+          if idx != -1 and (len(orig) - idx) < 1048576:
+              print(f"Found real appended DTB at offset {idx}, size={len(orig)-idx} bytes.")
               open("kernel", "wb").write(new_k + orig[idx:])
           else:
-              print("No appended DTB found, using pure Image.gz")
+              print(f"Warning: rfind offset={idx}, total={len(orig)}. Using pure Image.gz")
               open("kernel", "wb").write(new_k)
           EOF
 
