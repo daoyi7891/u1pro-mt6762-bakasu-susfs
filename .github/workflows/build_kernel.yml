@@ -306,6 +306,7 @@ jobs:
           sed -i 's/CONFIG_ENABLE_DEFAULT_TRACERS=y/# CONFIG_ENABLE_DEFAULT_TRACERS is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_KALLSYMS_ALL=y/# CONFIG_KALLSYMS_ALL is not set/g' arch/arm64/configs/target_defconfig
           echo 'CONFIG_CC_OPTIMIZE_FOR_SIZE=y' >> arch/arm64/configs/target_defconfig
+          sed -i 's/static const struct file_operations sel_handle_status_ops/const struct file_operations sel_handle_status_ops/g' security/selinux/selinuxfs.c
 
       - name: Compile Kernel (Image.gz)
         working-directory: kernel
