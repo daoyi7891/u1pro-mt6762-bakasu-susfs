@@ -95,6 +95,7 @@ jobs:
           open(p, "w").write(s)
           '
           grep -q "susfs_extra_works" fs/susfs.c || echo 'unsigned long susfs_extra_works[8] = {0};' >> fs/susfs.c
+          grep -q "susfs_is_current_non_root_user_app_proc" fs/susfs.c || printf '\n#include <linux/cred.h>\nbool susfs_is_current_non_root_user_app_proc(void) { return current_uid().val >= 10000; }\n' >> fs/susfs.c
 
           mkdir -p drivers/input/touchscreen/axs_ts
           printf 'config TOUCHSCREEN_AXS\n\tbool "AXS Touchscreen Driver"\n\tdefault y\n' > drivers/input/touchscreen/axs_ts/Kconfig
