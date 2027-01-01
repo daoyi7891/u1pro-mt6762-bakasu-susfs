@@ -66,6 +66,7 @@ jobs:
           cp -a kernel_clean kernel
 
       - name: Integrate BakaSU & SUSFS 4.19
+        if: false
         working-directory: kernel
         run: |
           ln -sf "$GITHUB_WORKSPACE/extra_tools/BakaSU/kernel" drivers/kernelsu
@@ -288,7 +289,7 @@ jobs:
           '
 
           cp ../stock_config arch/arm64/configs/target_defconfig
-          printf '\nCONFIG_KSU=y\n# CONFIG_KPROBES is not set\nCONFIG_KSU_SUSFS=y\nCONFIG_KSU_SUSFS_SUS_PATH=y\nCONFIG_KSU_SUSFS_SUS_MOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y\nCONFIG_KSU_SUSFS_SUS_KSTAT=y\nCONFIG_KSU_SUSFS_SUS_OVERLAYFS=y\nCONFIG_KSU_SUSFS_TRY_UMOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y\nCONFIG_KSU_SUSFS_SPOOF_UNAME=y\nCONFIG_KSU_SUSFS_ENABLE_LOG=y\nCONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y\nCONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y\nCONFIG_KSU_SUSFS_OPEN_REDIRECT=y\nCONFIG_TOUCHSCREEN_AXS=y\n' >> arch/arm64/configs/target_defconfig
+          printf '\n# CONFIG_KSU is not set\n# CONFIG_KPROBES is not set\nCONFIG_TOUCHSCREEN_AXS=y\n' >> arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_TOUCHSCREEN_MTK_CTS.*/# CONFIG_TOUCHSCREEN_MTK_CTS is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_TOUCHSCREEN_MTK_GT9.*/# CONFIG_TOUCHSCREEN_MTK_GT9 is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_MTK_DA260B.*/# CONFIG_MTK_DA260B is not set/g' arch/arm64/configs/target_defconfig
