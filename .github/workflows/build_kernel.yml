@@ -165,12 +165,67 @@ jobs:
           grep -q "axs_ts" drivers/input/touchscreen/Makefile || echo 'obj-$(CONFIG_TOUCHSCREEN_AXS) += axs_ts/' >> drivers/input/touchscreen/Makefile
           grep -q "axs_ts/Kconfig" drivers/input/touchscreen/Kconfig || sed -i '/endif/i source "drivers/input/touchscreen/axs_ts/Kconfig"' drivers/input/touchscreen/Kconfig
           if [ ! -d "drivers/misc/mediatek/lcm/st7701s_boe" ]; then
-            SRC_LCM=$(find drivers/misc/mediatek/lcm -maxdepth 1 -type d -iname "*st7701s*" | head -n 1)
-            if [ -n "$SRC_LCM" ]; then
-              cp -r "$SRC_LCM" drivers/misc/mediatek/lcm/st7701s_boe
-              SRC_NAME=$(basename "$SRC_LCM")
-              find drivers/misc/mediatek/lcm/st7701s_boe -type f -exec sed -i "s/${SRC_NAME}/st7701s_boe/g" {} \;
-            fi
+            mkdir -p drivers/misc/mediatek/lcm/st7701s_boe
+            printf 'obj-y += st7701s_boe.o\nccflags-$(CONFIG_MTK_LCM) += -I$(srctree)/drivers/misc/mediatek/lcm/inc\n' > drivers/misc/mediatek/lcm/st7701s_boe/Makefile
+            cat << 'EOF' > drivers/misc/mediatek/lcm/st7701s_boe/st7701s_boe.c
+          #include <linux/string.h>
+          #include <linux/kernel.h>
+          #include "lcm_drv.h"
+
+          static struct LCM_UTIL_FUNCS lcm_util = {0};
+          #define SET_RESET_PIN(v) (lcm_util.set_reset_pin((v)))
+          #define MDELAY(n) (lcm_util.mdelay(n))
+          #define dsi_set_cmdq_V2(cmd, count, ppara, force_update) lcm_util.dsi_set_cmdq_V2(cmd, count, ppara, force_update)
+
+          static void lcm_set_util_funcs(const struct LCM_UTIL_FUNCS *util) {
+              memcpy(&lcm_util, util, sizeof(struct LCM_UTIL_FUNCS));
+          }
+
+          static void lcm_get_params(struct LCM_PARAMS *params) {
+              memset(params, 0, sizeof(struct LCM_PARAMS));
+              params->type = LCM_TYPE_DSI;
+              params->width = 480;
+              params->height = 800;
+              params->dsi.mode = SYNC_PULSE_VDO_MODE;
+              params->dsi.LANE_NUM = LCM_TWO_LANE;
+              params->dsi.data_format.format = LCM_DSI_FORMAT_RGB888;
+              params->dsi.PS = LCM_PACKED_PS_24BIT_RGB888;
+              params->dsi.vertical_sync_active = 4;
+              params->dsi.vertical_backporch = 16;
+              params->dsi.vertical_frontporch = 20;
+              params->dsi.vertical_active_line = 800;
+              params->dsi.horizontal_sync_active = 10;
+              params->dsi.horizontal_backporch = 40;
+              params->dsi.horizontal_frontporch = 40;
+              params->dsi.horizontal_active_pixel = 480;
+              params->dsi.PLL_CLOCK = 150;
+          }
+
+          static void lcm_init(void) {
+              unsigned int data_array[16];
+              SET_RESET_PIN(1); MDELAY(10);
+              SET_RESET_PIN(0); MDELAY(10);
+              SET_RESET_PIN(1); MDELAY(50);
+              data_array[0] = 0x00110500; dsi_set_cmdq_V2(0x11, 0, NULL, 1); MDELAY(120);
+              data_array[0] = 0x00290500; dsi_set_cmdq_V2(0x29, 0, NULL, 1); MDELAY(20);
+          }
+
+          static void lcm_suspend(void) {
+              dsi_set_cmdq_V2(0x28, 0, NULL, 1); MDELAY(20);
+              dsi_set_cmdq_V2(0x10, 0, NULL, 1); MDELAY(120);
+          }
+
+          static void lcm_resume(void) { lcm_init(); }
+
+          struct LCM_DRIVER st7701s_boe_lcm_drv = {
+              .name = "st7701s_boe",
+              .set_util_funcs = lcm_set_util_funcs,
+              .get_params = lcm_get_params,
+              .init = lcm_init,
+              .suspend = lcm_suspend,
+              .resume = lcm_resume,
+          };
+          EOF
           fi
 
       - name: Patch Kernel Hooks & Configure
