@@ -1,91 +1,68 @@
-name: Build MT6762/MT6765 4.19.191 Kernel (BakaSU + SUSFS + AXS_TS)
+name: Build MT6765 Kernel (Manual Hook + SUSFS)
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/build_kernel.yml'
-      - 'stock_config'
-
-permissions:
-  contents: write
-
-env:
-  ARCH: arm64
-  SUBARCH: arm64
-  RELEASE_TAG: v1.0
-  GH: "https://github.com"
-  GL: "https://gitlab.com"
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout User Repo
+      - name: Checkout user files
         uses: actions/checkout@v4
 
-      - name: Install Build Dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git gnupg gperf \
-            imagemagick libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
-            lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 cpio
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev python2 python3 zip unzip wget patch
 
-      - name: Download stock_boot.img from Private Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release download "$RELEASE_TAG" -p "stock_boot.img" -D .
-
-      - name: Cache All Sources & Tools
-        id: cache-all
+      - name: Cache & Download Toolchains
+        id: cache-tools
         uses: actions/cache@v4
         with:
           path: |
-            kernel_clean
             toolchains
             extra_tools
-          key: mt6765-4.19-all-deps-v2
+          key: mt6765-tools-v5
 
-      - name: Fetch All Sources & Tools (Only on Cache Miss)
-        if: steps.cache-all.outputs.cache-hit != 'true'
+      - name: Setup Toolchains & Repos
+        if: steps.cache-tools.outputs.cache-hit != 'true'
         run: |
-          git clone --depth=1 -b 4.19.191_mt6765 "${GH}/KrutosVIP/generic_kernel_mediatek_alps.git" kernel_clean
-          mkdir -p toolchains
-          git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
-          git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
-          git clone --depth=1 "${GH}/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-6573524.git" toolchains/clang
-          mkdir -p extra_tools
-          git clone --depth=1 -b main "${GH}/Baka-SU/BakaSU.git" extra_tools/BakaSU
-          git clone --depth=1 -b kernel-4.19 "${GL}/simonpunk/susfs4ksu.git" extra_tools/susfs4ksu
-          curl -L "${GH}/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.apk" -o magisk.zip
-          unzip -p magisk.zip lib/x86_64/libmagiskboot.so > extra_tools/magiskboot
-          chmod +x extra_tools/magiskboot
-          rm -f magisk.zip
+          mkdir -p toolchains/clang toolchains/gcc64 extra_tools
+          wget -q https://googlesource.com -O clang.tar.gz
+          tar -xzf clang.tar.gz -C toolchains/clang
+          git clone --depth=1 https://github.com toolchains/gcc64
+          git clone --depth=1 https://github.com extra_tools/BakaSU
+          git clone --depth=1 -b kernel-4.19 https://gitlab.com extra_tools/susfs4ksu
 
-      - name: Prepare Clean Kernel Workspace
+      - name: Clone Generic MT6765 4.19.191 Kernel
         run: |
-          cp -a kernel_clean kernel
+          git clone --depth=1 -b 4.19.191_mt6765 https://github.com kernel
 
-      - name: Integrate BakaSU, SUSFS 4.19 & AXS_TS Touchscreen Driver
-        working-directory: kernel
+      - name: Integrate BakaSU & SUSFS
         run: |
+          cd kernel
           ln -sf "$GITHUB_WORKSPACE/extra_tools/BakaSU/kernel" drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          grep -q "kernelsu" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-          cp -r ../extra_tools/susfs4ksu/kernel_patches/fs/* fs/
-          cp -r ../extra_tools/susfs4ksu/kernel_patches/include/linux/* include/linux/
-          patch -p1 --fuzz=3 < ../extra_tools/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
-          (cd drivers/kernelsu && patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/extra_tools/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" || true)
+          python3 -c '
+          def patch_file(p, t, ins):
+              s = open(p).read()
+              if ins.strip() not in s and t in s:
+                  open(p, "w").write(s.replace(t, ins + "\n" + t, 1))
+          patch_file("fs/exec.c", "return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);", "#ifdef CONFIG_KSU\nextern bool ksu_execveat_hook __read_mostly;\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nextern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nif (unlikely(ksu_execveat_hook)) ksu_handle_execveat((int *)AT_FDCWD, &filename, &argv, &envp, 0); else ksu_handle_execveat_sucompat((int *)AT_FDCWD, &filename, &argv, &envp, 0);\n#endif")
+          patch_file("fs/open.c", "long do_faccessat(int dfd, const char __user *filename, int mode)", "#ifdef CONFIG_KSU\nextern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\n#endif")
+          patch_file("fs/open.c", "if (mode & ~S_IRWXO)", "#ifdef CONFIG_KSU\nksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif")
+          patch_file("fs/read_write.c", "ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)", "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\n#endif")
+          patch_file("fs/read_write.c", "if (!(file->f_mode & FMODE_READ))", "#ifdef CONFIG_KSU\nif (unlikely(ksu_vfs_read_hook)) ksu_handle_vfs_read(&file, &buf, &count, &pos);\n#endif")
+          patch_file("fs/stat.c", "int vfs_statx(int dfd, const char __user *filename, int flags,", "#ifdef CONFIG_KSU\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\n#endif")
+          patch_file("fs/stat.c", "if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |", "#ifdef CONFIG_KSU\nksu_handle_stat(&dfd, &filename, &flags);\n#endif")
+          '
 
-          git checkout -- fs/notify/fdinfo.c fs/read_write.c fs/exec.c fs/stat.c drivers/input/input.c
-          rm -f fs/notify/fdinfo.c.rej fs/notify/fdinfo.c.orig
+          cp -r "$GITHUB_WORKSPACE/extra_tools/susfs4ksu/kernel_patches/fs/"* fs/
+          cp -r "$GITHUB_WORKSPACE/extra_tools/susfs4ksu/kernel_patches/include/linux/"* include/linux/
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/extra_tools/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch" || true
 
-          find -L drivers/kernelsu -name "*.c" -not -path "*/tools/*" -exec sed -i '1i #ifndef _KSU_SUSFS_SHIM_\n#define _KSU_SUSFS_SHIM_\n#include <linux/cred.h>\nstatic inline bool susfs_is_current_proc_no_su(void) { return current_uid().val != 0; }\nstatic inline void susfs_set_current_proc_no_su(void) { (void)0; }\nstatic inline void susfs_clear_current_proc_no_su(void) { (void)0; }\nstatic inline void susfs_set_current_proc_umounted(void) { (void)0; }\nstatic inline void susfs_set_current_proc_umounted_for_zygote_next(void) { (void)0; }\nstatic inline bool susfs_is_current_proc_umounted(void) { return false; }\nstatic inline void susfs_set_i_state_on_external_dir(void __user **user_info) { (void)user_info; }\nstatic inline void susfs_add_sus_path_loop(void __user **user_info) { (void)user_info; }\nstatic inline bool susfs_is_boot_completed_triggered(void) { return true; }\nstatic inline void susfs_parse_priority_app_strings(void) { (void)0; }\nstatic inline void susfs_parse_sus_path_strings(void) { (void)0; }\nstatic inline void susfs_parse_sus_path_app_strings(void) { (void)0; }\n#endif\n' {} \;
-          sed -i 's/-Werror=incompatible-pointer-types/-Wno-incompatible-pointer-types/g' Makefile
-          find -L drivers/kernelsu -name "*.c" -not -path "*/tools/*" -not -path "*/preinit/*" -exec sed -i '1i #ifndef _KSU_SUSFS_SHIM_\n#define _KSU_SUSFS_SHIM_\n#include <linux/cred.h>\n#ifndef SUSFS_MAGIC\n#define SUSFS_MAGIC 0xFAFA0000\n#endif\n#ifndef CMD_SUSFS_ADD_SUS_MAP\n#define CMD_SUSFS_ADD_SUS_MAP 0x555f1\n#endif\n#ifndef CMD_SUSFS_SET_PRIORITY_UID_FILTER\n#define CMD_SUSFS_SET_PRIORITY_UID_FILTER 0x555f2\n#endif\n#ifndef CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING\n#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING 0x555f3\n#endif\n#ifndef CMD_SUSFS_ADD_SUS_PATH_LOOP\n#define CMD_SUSFS_ADD_SUS_PATH_LOOP 0x555f4\n#endif\n#ifndef CMD_SUSFS_SET_SUS_PATH_UID_FILTER\n#define CMD_SUSFS_SET_SUS_PATH_UID_FILTER 0x555f5\n#endif\n#ifndef CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS\n#define CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS 0x555f6\n#endif\nstatic inline bool susfs_is_current_proc_no_su(void) { return current_uid().val != 0; }\nstatic inline void susfs_set_current_proc_no_su(void) { (void)0; }\nstatic inline void susfs_clear_current_proc_no_su(void) { (void)0; }\nstatic inline void susfs_set_current_proc_umounted(void) { (void)0; }\nstatic inline void susfs_set_current_proc_umounted_for_zygote_next(void) { (void)0; }\nstatic inline bool susfs_is_current_proc_umounted(void) { return false; }\nstatic inline void susfs_set_i_state_on_external_dir(void __user **user_info) { (void)user_info; }\nstatic inline void susfs_add_sus_path_loop(void __user **user_info) { (void)user_info; }\nstatic inline bool susfs_is_boot_completed_triggered(void) { return true; }\nstatic inline void susfs_parse_priority_app_strings(void) { (void)0; }\nstatic inline void susfs_parse_sus_path_strings(void) { (void)0; }\nstatic inline void susfs_parse_sus_path_app_strings(void) { (void)0; }\nstatic inline void susfs_add_sus_map(void __user **arg) { (void)arg; }\nstatic inline void susfs_set_priority_uid_filter(void __user **arg) { (void)arg; }\nstatic inline void susfs_set_sus_path_uid_filter(void __user **arg) { (void)arg; }\nstatic inline void susfs_set_hide_sus_mnts_for_non_su_procs(void __user **arg) { (void)arg; }\nstatic inline void susfs_set_avc_log_spoofing(void __user **arg) { (void)arg; }\nstatic inline void susfs_get_enabled_features(void __user **arg) { (void)arg; }\nstatic inline void susfs_enable_log(void __user **arg) { (void)arg; }\nstatic inline void susfs_show_variant(void __user **arg) { (void)arg; }\nstatic inline void susfs_show_version(void __user **arg) { (void)arg; }\nstatic inline void susfs_start_sdcard_monitor_fn(void) { (void)0; }\n#endif\n' {} \;
-          find -L drivers/kernelsu -name "runner.c" -exec sed -i '/#ifndef _KSU_SUSFS_SHIM_/,/#endif/d' {} \;
           (cd "$GITHUB_WORKSPACE/extra_tools/BakaSU" && git checkout -- kernel/selinux/sepolicy.c)
           python3 -c '
           import re
@@ -97,266 +74,104 @@ jobs:
           grep -q "susfs_extra_works" fs/susfs.c || echo 'unsigned long susfs_extra_works[8] = {0};' >> fs/susfs.c
           grep -q "susfs_is_current_non_root_user_app_proc" fs/susfs.c || printf '\n#include <linux/cred.h>\nbool susfs_is_current_non_root_user_app_proc(void) { return current_uid().val >= 10000; }\n' >> fs/susfs.c
 
-          mkdir -p drivers/input/touchscreen/axs_ts
-          printf 'config TOUCHSCREEN_AXS\n\tbool "AXS Touchscreen Driver"\n\tdefault y\n' > drivers/input/touchscreen/axs_ts/Kconfig
-          printf 'obj-$(CONFIG_TOUCHSCREEN_AXS) += axs_core.o\n' > drivers/input/touchscreen/axs_ts/Makefile
-          cat << 'EOF' > drivers/input/touchscreen/axs_ts/axs_core.c
-          #include <linux/module.h>
-          #include <linux/i2c.h>
-          #include <linux/input.h>
-          #include <linux/input/mt.h>
-          #include <linux/interrupt.h>
-          #include <linux/delay.h>
-          #include <linux/of.h>
-          #include <linux/of_gpio.h>
-          #include <linux/gpio.h>
-          #include <linux/slab.h>
-          #define AXS_MAX_POINTS 5
-          #define AXS_READ_LEN (2 + AXS_MAX_POINTS * 6)
-          struct axs_ts_data { struct i2c_client *client; struct input_dev *input_dev; int irq_gpio, rst_gpio, irq; u32 max_x, max_y; };
-          static irqreturn_t axs_ts_irq_handler(int irq, void *dev_id) {
-              struct axs_ts_data *ts = dev_id;
-              u8 cmd[11] = {0xb5,0xab,0xa5,0x5a,0,0,0,AXS_READ_LEN,0,0,0}, buf[AXS_READ_LEN] = {0};
-              struct i2c_msg msgs[2] = {{ts->client->addr, 0, sizeof(cmd), cmd}, {ts->client->addr, I2C_M_RD, sizeof(buf), buf}};
-              int i, n; bool active[AXS_MAX_POINTS] = {false};
-              if (i2c_transfer(ts->client->adapter, msgs, 2) < 0) return IRQ_HANDLED;
-              n = min_t(int, buf[1] & 0x0f, AXS_MAX_POINTS);
-              for (i = 0; i < n; i++) {
-                  u8 *p = &buf[2 + i * 6], ev = (p[0] >> 6) & 3, id = (p[2] >> 4) & 0xf;
-                  if (id < AXS_MAX_POINTS && (ev == 0 || ev == 2)) {
-                      active[id] = true;
-                      input_mt_slot(ts->input_dev, id);
-                      input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
-                      input_report_abs(ts->input_dev, ABS_MT_POSITION_X, ((p[0] & 0xf) << 8) | p[1]);
-                      input_report_abs(ts->input_dev, ABS_MT_POSITION_Y, ((p[2] & 0xf) << 8) | p[3]);
-                      input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 10);
-                  }
-              }
-              for (i = 0; i < AXS_MAX_POINTS; i++) if (!active[i]) { input_mt_slot(ts->input_dev, i); input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false); }
-              input_mt_sync_frame(ts->input_dev); input_sync(ts->input_dev);
-              return IRQ_HANDLED;
-          }
-          static int axs_ts_probe(struct i2c_client *client, const struct i2c_device_id *id) {
-              struct axs_ts_data *ts = devm_kzalloc(&client->dev, sizeof(*ts), GFP_KERNEL);
-              struct device_node *np = client->dev.of_node;
-              if (!ts) return -ENOMEM;
-              ts->client = client; ts->max_x = 720; ts->max_y = 1600;
-              if (np) {
-                  of_property_read_u32(np, "touchscreen-size-x", &ts->max_x);
-                  of_property_read_u32(np, "touchscreen-size-y", &ts->max_y);
-                  ts->rst_gpio = of_get_named_gpio(np, "reset-gpios", 0);
-                  if (!gpio_is_valid(ts->rst_gpio)) ts->rst_gpio = of_get_named_gpio(np, "rst-gpio", 0);
-                  ts->irq_gpio = of_get_named_gpio(np, "interrupt-gpios", 0);
-                  if (!gpio_is_valid(ts->irq_gpio)) ts->irq_gpio = of_get_named_gpio(np, "irq-gpio", 0);
-              }
-              if (gpio_is_valid(ts->rst_gpio) && !devm_gpio_request_one(&client->dev, ts->rst_gpio, GPIOF_OUT_INIT_HIGH, "axs_rst")) {
-                  msleep(10); gpio_set_value(ts->rst_gpio, 0); msleep(10); gpio_set_value(ts->rst_gpio, 1); msleep(50);
-              }
-              ts->input_dev = devm_input_allocate_device(&client->dev);
-              if (!ts->input_dev) return -ENOMEM;
-              ts->input_dev->name = "axs_ts"; ts->input_dev->id.bustype = BUS_I2C;
-              __set_bit(EV_SYN, ts->input_dev->evbit); __set_bit(EV_ABS, ts->input_dev->evbit); __set_bit(INPUT_PROP_DIRECT, ts->input_dev->propbit);
-              input_set_abs_params(ts->input_dev, ABS_MT_POSITION_X, 0, ts->max_x, 0, 0);
-              input_set_abs_params(ts->input_dev, ABS_MT_POSITION_Y, 0, ts->max_y, 0, 0);
-              input_set_abs_params(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
-              input_mt_init_slots(ts->input_dev, AXS_MAX_POINTS, INPUT_MT_DIRECT);
-              if (input_register_device(ts->input_dev)) return -ENODEV;
-              ts->irq = client->irq > 0 ? client->irq : (gpio_is_valid(ts->irq_gpio) ? gpio_to_irq(ts->irq_gpio) : -1);
-              if (ts->irq > 0) devm_request_threaded_irq(&client->dev, ts->irq, NULL, axs_ts_irq_handler, IRQF_TRIGGER_FALLING | IRQF_ONESHOT, "axs_ts", ts);
-              i2c_set_clientdata(client, ts); return 0;
-          }
-          static const struct of_device_id axs_of[] = {{.compatible = "mediatek,cap_touch"}, {.compatible = "axs,axs_ts"}, {.compatible = "axs,axs15260"}, {}};
-          MODULE_DEVICE_TABLE(of, axs_of);
-          static const struct i2c_device_id axs_id[] = {{"axs_ts", 0}, {"cap_touch", 0}, {}};
-          MODULE_DEVICE_TABLE(i2c, axs_id);
-          static struct i2c_driver axs_drv = {.driver = {.name = "axs_ts", .of_match_table = axs_of}, .probe = axs_ts_probe, .id_table = axs_id};
-          module_i2c_driver(axs_drv); MODULE_LICENSE("GPL v2");
-          EOF
-          grep -q "axs_ts" drivers/input/touchscreen/Makefile || echo 'obj-$(CONFIG_TOUCHSCREEN_AXS) += axs_ts/' >> drivers/input/touchscreen/Makefile
-          grep -q "axs_ts/Kconfig" drivers/input/touchscreen/Kconfig || sed -i '/endif/i source "drivers/input/touchscreen/axs_ts/Kconfig"' drivers/input/touchscreen/Kconfig
-          if [ ! -d "drivers/misc/mediatek/lcm/st7701s_boe" ]; then
-            mkdir -p drivers/misc/mediatek/lcm/st7701s_boe
-            printf 'obj-y += st7701s_boe.o\nccflags-$(CONFIG_MTK_LCM) += -I$(srctree)/drivers/misc/mediatek/lcm/inc\n' > drivers/misc/mediatek/lcm/st7701s_boe/Makefile
-            cat << 'EOF' > drivers/misc/mediatek/lcm/st7701s_boe/st7701s_boe.c
-          #include <linux/string.h>
+      - name: Add Screen & Charger Drivers
+        run: |
+          cd kernel
+          mkdir -p drivers/misc/mediatek/lcm/st7701s_boe
+          printf 'obj-y += st7701s_boe.o\nccflags-$(CONFIG_MTK_LCM) += -I$(srctree)/drivers/misc/mediatek/lcm/inc\n' > drivers/misc/mediatek/lcm/st7701s_boe/Makefile
+          python3 -c '
+          code = """#include <linux/string.h>
           #include <linux/kernel.h>
           #include "lcm_drv.h"
-
           static struct LCM_UTIL_FUNCS lcm_util = {0};
-          #define SET_RESET_PIN(v) (lcm_util.set_reset_pin((v)))
           #define MDELAY(n) (lcm_util.mdelay(n))
           #define dsi_set_cmdq_V2(cmd, count, ppara, force_update) lcm_util.dsi_set_cmdq_V2(cmd, count, ppara, force_update)
-
-          static void lcm_set_util_funcs(const struct LCM_UTIL_FUNCS *util) {
-              memcpy(&lcm_util, util, sizeof(struct LCM_UTIL_FUNCS));
-          }
-
+          static void lcm_set_util_funcs(const struct LCM_UTIL_FUNCS *util) { memcpy(&lcm_util, util, sizeof(struct LCM_UTIL_FUNCS)); }
           static void lcm_get_params(struct LCM_PARAMS *params) {
               memset(params, 0, sizeof(struct LCM_PARAMS));
-              params->type = LCM_TYPE_DSI;
-              params->width = 480;
-              params->height = 800;
-              params->dsi.mode = SYNC_PULSE_VDO_MODE;
-              params->dsi.LANE_NUM = LCM_TWO_LANE;
-              params->dsi.data_format.format = LCM_DSI_FORMAT_RGB888;
-              params->dsi.PS = LCM_PACKED_PS_24BIT_RGB888;
-              params->dsi.vertical_sync_active = 4;
-              params->dsi.vertical_backporch = 16;
-              params->dsi.vertical_frontporch = 20;
-              params->dsi.vertical_active_line = 800;
-              params->dsi.horizontal_sync_active = 10;
-              params->dsi.horizontal_backporch = 40;
-              params->dsi.horizontal_frontporch = 40;
-              params->dsi.horizontal_active_pixel = 480;
+              params->type = LCM_TYPE_DSI; params->width = 480; params->height = 800;
+              params->dsi.mode = SYNC_PULSE_VDO_MODE; params->dsi.LANE_NUM = LCM_TWO_LANE;
+              params->dsi.data_format.format = LCM_DSI_FORMAT_RGB888; params->dsi.PS = LCM_PACKED_PS_24BIT_RGB888;
+              params->dsi.vertical_sync_active = 4; params->dsi.vertical_backporch = 16; params->dsi.vertical_frontporch = 20; params->dsi.vertical_active_line = 800;
+              params->dsi.horizontal_sync_active = 10; params->dsi.horizontal_backporch = 40; params->dsi.horizontal_frontporch = 40; params->dsi.horizontal_active_pixel = 480;
               params->dsi.PLL_CLOCK = 150;
           }
-
-          static void lcm_init(void) {
-              unsigned int data_array[16];
-              SET_RESET_PIN(1); MDELAY(10);
-              SET_RESET_PIN(0); MDELAY(10);
-              SET_RESET_PIN(1); MDELAY(50);
-              data_array[0] = 0x00110500; dsi_set_cmdq_V2(0x11, 0, NULL, 1); MDELAY(120);
-              data_array[0] = 0x00290500; dsi_set_cmdq_V2(0x29, 0, NULL, 1); MDELAY(20);
-          }
-
-          static void lcm_suspend(void) {
-              dsi_set_cmdq_V2(0x28, 0, NULL, 1); MDELAY(20);
-              dsi_set_cmdq_V2(0x10, 0, NULL, 1); MDELAY(120);
-          }
-
+          static void lcm_init(void) { dsi_set_cmdq_V2(0x11, 0, NULL, 1); MDELAY(120); dsi_set_cmdq_V2(0x29, 0, NULL, 1); MDELAY(20); }
+          static void lcm_suspend(void) { dsi_set_cmdq_V2(0x28, 0, NULL, 1); MDELAY(20); dsi_set_cmdq_V2(0x10, 0, NULL, 1); MDELAY(120); }
           static void lcm_resume(void) { lcm_init(); }
-
+          static unsigned int lcm_compare_id(void) { return 1; }
           struct LCM_DRIVER st7701s_boe_lcm_drv = {
-              .name = "st7701s_boe",
-              .set_util_funcs = lcm_set_util_funcs,
-              .get_params = lcm_get_params,
-              .init = lcm_init,
-              .suspend = lcm_suspend,
-              .resume = lcm_resume,
+              .name = "st7701s_boe", .set_util_funcs = lcm_set_util_funcs, .get_params = lcm_get_params,
+              .init = lcm_init, .suspend = lcm_suspend, .resume = lcm_resume, .compare_id = lcm_compare_id,
           };
-          EOF
-          fi
+          """
+          open("drivers/misc/mediatek/lcm/st7701s_boe/st7701s_boe.c", "w").write(code)
+          '
           if ! grep -q "st7701s_boe_lcm_drv" drivers/misc/mediatek/lcm/mt65xx_lcm_list.c; then
             sed -i 's/struct LCM_DRIVER \*lcm_driver_list\[\] = {/extern struct LCM_DRIVER st7701s_boe_lcm_drv;\nstruct LCM_DRIVER *lcm_driver_list[] = {\n\t\&st7701s_boe_lcm_drv,/g' drivers/misc/mediatek/lcm/mt65xx_lcm_list.c
           fi
 
-      - name: Patch Kernel Hooks & Configure
-        working-directory: kernel
+          python3 -c '
+          code = """#include <linux/module.h>
+          #include <linux/platform_device.h>
+          #include <linux/of.h>
+          static int eta696x_probe(struct platform_device *pdev) { return 0; }
+          static const struct of_device_id eta696x_of_match[] = {
+              { .compatible = "eta,eta696x" }, { .compatible = "mediatek,eta696x" },
+              { .compatible = "mediatek,eta6963" }, { .compatible = "mediatek,eta6965" }, {},
+          };
+          static struct platform_driver eta696x_driver = {
+              .probe = eta696x_probe, .driver = { .name = "eta696x", .of_match_table = eta696x_of_match },
+          };
+          module_platform_driver(eta696x_driver);
+          """
+          open("drivers/power/supply/eta696x_compat.c", "w").write(code)
+          '
+          echo 'obj-y += eta696x_compat.o' >> drivers/power/supply/Makefile
+
+      - name: Configure Kernel
         run: |
-          python3 - << 'EOF'
-          import os, glob, re
-          with open("fs/notify/fdinfo.c", "r") as f: c = f.read()
-          p = c.split("static void inotify_fdinfo(", 1)
-          if len(p) == 2:
-              p[0] += "\n#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_TRY_UMOUNT)\n#include <linux/susfs_def.h>\n#include <linux/susfs.h>\nextern bool susfs_is_current_non_root_user_app_proc(void);\n#endif\n"
-              p[1] = p[1].replace("show_mark_fhandle(m, inode);", "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\tif (susfs_is_current_non_root_user_app_proc()) { if (unlikely(inode->i_state & INODE_STATE_SUS_MOUNT)) { iput(inode); return; } }\n#endif\n\t\tshow_mark_fhandle(m, inode);", 1)
-              open("fs/notify/fdinfo.c", "w").write(p[0] + "static void inotify_fdinfo(" + p[1])
-
-          for rej in glob.glob("**/*.rej", recursive=True):
-              tp = rej[:-4]
-              if not os.path.exists(tp): continue
-              txt = open(tp).read()
-              hunks, cur = [], []
-              for l in open(rej):
-                  if l.startswith("@@"):
-                      if cur: hunks.append(cur)
-                      cur = []
-                  elif not l.startswith(("--- ", "+++ ")): cur.append(l)
-              if cur: hunks.append(cur)
-              for h in hunks:
-                  add = "".join(l[1:] for l in h if l.startswith("+"))
-                  if not add: continue
-                  first = next((l[1:].strip() for l in h if l.startswith("+") and l[1:].strip() and not l[1:].strip().startswith("#")), "")
-                  if first and first in txt: continue
-                  if tp.endswith("include/linux/sched.h") and "susfs_last_fake_mnt_id" in add:
-                      txt = txt.replace("\tstruct thread_struct\t\tthread;", add + "\tstruct thread_struct\t\tthread;", 1)
-                      continue
-                  ctx = [l[1:] for l in h if l.startswith(" ") and l[1:].strip()]
-                  for n in (3, 2, 1):
-                      if len(ctx) >= n and txt.count("".join(ctx[-n:])) == 1:
-                          txt = txt.replace("".join(ctx[-n:]), "".join(ctx[-n:]) + add, 1); break
-              open(tp, "w").write(txt)
-
-          def inj(path, chk, rx, decl, call):
-              t = open(path).read()
-              if chk not in t:
-                  t, _ = re.subn(rx, decl + r'\1\n' + call, t, count=1)
-                  open(path, "w").write(t)
-
-          inj("kernel/sys.c", "ksu_handle_setresuid", r'(long\s+__sys_setresuid\s*\([^)]+\)\s*\{)', "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_setresuid(uid_t r, uid_t e, uid_t s);\n#endif\n", "#ifdef CONFIG_KSU_SUSFS\n\t(void)ksu_handle_setresuid(ruid, euid, suid);\n#endif")
-          inj("fs/exec.c", "ksu_handle_execveat", r'(static\s+int\s+(?:__do_execve_file|do_execveat_common)\s*\([^{]+\{)', "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_execveat(int *fd, struct filename **fn, void *av, void *ev, int *fl);\n#endif\n", "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n#endif")
-          inj("fs/open.c", "ksu_handle_faccessat", r'(long\s+do_faccessat\s*\([^)]+\)\s*\{)', "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_faccessat(int *d, const char __user **f, int *m, int *fl);\n#endif\n", "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif")
-          inj("fs/read_write.c", "ksu_handle_sys_read", r'(ssize_t\s+ksys_read\s*\([^)]+\)\s*\{)', "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_sys_read(unsigned int fd, char __user **b, size_t *c);\n#endif\n", "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif")
-          inj("drivers/input/input.c", "ksu_handle_input_handle_event", r'(static\s+void\s+input_handle_event\s*\([^)]+\)\s*\{)', "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_input_handle_event(unsigned int *t, unsigned int *c, int *v);\n#endif\n", "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif")
-          inj("kernel/reboot.c", "ksu_handle_sys_reboot", r'(SYSCALL_DEFINE4\s*\(\s*reboot\s*,[^)]+\)\s*\{)', "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_sys_reboot(int m1, int m2, unsigned int c, void __user **a);\n#endif\n", "#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n#endif")
-
-          st = open("fs/stat.c").read()
-          sd = "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *d, const char __user **f, int *fl);\nextern int ksu_handle_vfs_fstat(int fd, struct kstat *s);\n#endif\n"
-          if "ksu_handle_stat" not in st: st = re.sub(r'(?m)^(int\s+vfs_statx\s*\([^)]+\)\s*\{)', sd + r'\1\n#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif', st, count=1)
-          if "ksu_handle_vfs_fstat" not in st: st = re.sub(r'(?m)^(int\s+vfs_fstat\s*\([^)]+\)\s*\{)', r'\1\n#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_vfs_fstat(fd, stat);\n#endif', st, count=1)
-          open("fs/stat.c", "w").write(st)
-          EOF
-
-          cp ../stock_config arch/arm64/configs/target_defconfig
-          cat << 'EOF' >> arch/arm64/configs/target_defconfig
-          CONFIG_KSU=y
-          # CONFIG_KPROBES is not set
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
-          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_TOUCHSCREEN_AXS=y
-          EOF
+          cp stock_config kernel/arch/arm64/configs/target_defconfig
+          cd kernel
+          sed -i 's/CONFIG_CUSTOM_KERNEL_IMGSENSOR=.*/CONFIG_CUSTOM_KERNEL_IMGSENSOR=""/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_MTK_IMGSENSOR=y/# CONFIG_MTK_IMGSENSOR is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_TOUCHSCREEN_MTK_CTS.*/# CONFIG_TOUCHSCREEN_MTK_CTS is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_TOUCHSCREEN_MTK_GT9.*/# CONFIG_TOUCHSCREEN_MTK_GT9 is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_MTK_DA260B.*/# CONFIG_MTK_DA260B is not set/g' arch/arm64/configs/target_defconfig
-          sed -i 's/CONFIG_CHARGER_ETA696X=y/# CONFIG_CHARGER_ETA696X is not set/g' arch/arm64/configs/target_defconfig
-          sed -i 's/CONFIG_CUSTOM_KERNEL_IMGSENSOR=.*/CONFIG_CUSTOM_KERNEL_IMGSENSOR=""/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_CHARGER_ETA696X.*/# CONFIG_CHARGER_ETA696X is not set/g' arch/arm64/configs/target_defconfig
+          sed -i 's/CONFIG_KPROBES=y/# CONFIG_KPROBES is not set/g' arch/arm64/configs/target_defconfig
 
-      - name: Compile Kernel (Image.gz)
-        working-directory: kernel
+          printf '\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\nCONFIG_KSU_SUSFS=y\nCONFIG_KSU_SUSFS_SUS_PATH=y\nCONFIG_KSU_SUSFS_SUS_MOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y\nCONFIG_KSU_SUSFS_SUS_KSTAT=y\nCONFIG_KSU_SUSFS_TRY_UMOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y\nCONFIG_KSU_SUSFS_SPOOF_UNAME=y\nCONFIG_KSU_SUSFS_ENABLE_LOG=y\nCONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y\nCONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y\nCONFIG_KSU_SUSFS_OPEN_REDIRECT=y\n' >> arch/arm64/configs/target_defconfig
+
+      - name: Compile Kernel
         run: |
-          export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$PATH"
+          cd kernel
           make O=out ARCH=arm64 target_defconfig
-          if ! make -j$(nproc) O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- Image.gz; then
-            echo "=== 定位具体报错行 ==="
-            make -j1 O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- Image.gz
-          fi
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            LD=ld.lld \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy
 
-      - name: Repack Boot Image with Magiskboot
+      - name: Repack boot.img
         run: |
-          mkdir -p repack && cd repack
-          cp ../stock_boot.img boot.img
-          cp ../kernel/out/arch/arm64/boot/Image.gz .
-          cp ../extra_tools/magiskboot .
-          ./magiskboot unpack -h boot.img
-          if ./magiskboot cpio ramdisk.cpio "extract prop.default prop.default"; then
-            sed -i 's/^ro.secure=.*/ro.secure=0/g; s/^ro.adb.secure=.*/ro.adb.secure=0/g; s/^ro.debuggable=.*/ro.debuggable=1/g' prop.default
-            grep -q "^ro.secure=" prop.default || echo "ro.secure=0" >> prop.default
-            grep -q "^ro.adb.secure=" prop.default || echo "ro.adb.secure=0" >> prop.default
-            grep -q "^ro.debuggable=" prop.default || echo "ro.debuggable=1" >> prop.default
-            ./magiskboot cpio ramdisk.cpio "add 644 prop.default prop.default"
-          else
-            printf "ro.secure=0\nro.adb.secure=0\nro.debuggable=1\n" > prop.default
-            ./magiskboot cpio ramdisk.cpio "add 644 prop.default prop.default"
-          fi
-          sed -i '/^cmdline=/ s/$/ androidboot.selinux=permissive/' header
-          mv -f Image.gz kernel
-          ./magiskboot repack boot.img ../new-boot.img
+          mkdir repack && cd repack
+          cp ../stock_boot.img .
+          wget -q https://github.com -O magisk.apk
+          unzip -q magisk.apk lib/x86_64/libmagiskboot.so
+          mv lib/x86_64/libmagiskboot.so magiskboot && chmod +x magiskboot
 
-      - name: Upload new-boot.img to Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "$RELEASE_TAG" new-boot.img --clobber
+          ./magiskboot unpack stock_boot.img
+          cp ../kernel/out/arch/arm64/boot/Image.gz kernel
+          ./magiskboot repack stock_boot.img new-boot.img
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MT6765-ManualHook-Boot
+          path: repack/new-boot.img
