@@ -314,19 +314,21 @@ jobs:
           cp ../stock_boot.img boot.img
           cp ../kernel/out/arch/arm64/boot/Image.gz .
           cp ../extra_tools/magiskboot .
-          ./magiskboot unpack -h boot.img
-          if ./magiskboot cpio ramdisk.cpio "extract prop.default prop.default"; then
-            sed -i 's/^ro.secure=.*/ro.secure=0/g; s/^ro.adb.secure=.*/ro.adb.secure=0/g; s/^ro.debuggable=.*/ro.debuggable=1/g' prop.default
-            grep -q "^ro.secure=" prop.default || echo "ro.secure=0" >> prop.default
-            grep -q "^ro.adb.secure=" prop.default || echo "ro.adb.secure=0" >> prop.default
-            grep -q "^ro.debuggable=" prop.default || echo "ro.debuggable=1" >> prop.default
-            ./magiskboot cpio ramdisk.cpio "add 644 prop.default prop.default"
-          else
-            printf "ro.secure=0\nro.adb.secure=0\nro.debuggable=1\n" > prop.default
-            ./magiskboot cpio ramdisk.cpio "add 644 prop.default prop.default"
-          fi
-          sed -i '/^cmdline=/ s/$/ androidboot.selinux=permissive/' header
-          mv -f Image.gz kernel
+          ./magiskboot unpack boot.img
+
+          # 从原厂 kernel 末尾自动提取原厂 DTB，并拼接到新编译的 Image.gz 末尾
+          python3 - << 'EOF'
+          orig = open("kernel", "rb").read()
+          idx = orig.find(b"\xd0\x0d\xfe\xed")
+          new_k = open("Image.gz", "rb").read()
+          if idx != -1:
+              print(f"Found stock DTB at offset {idx}, size={len(orig)-idx} bytes. Appending...")
+              open("kernel", "wb").write(new_k + orig[idx:])
+          else:
+              print("No appended DTB found, using pure Image.gz")
+              open("kernel", "wb").write(new_k)
+          EOF
+
           ./magiskboot repack boot.img ../new-boot.img
 
       - name: Upload new-boot.img to Release
