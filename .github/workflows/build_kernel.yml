@@ -317,7 +317,7 @@ jobs:
           sed -i 's/static const struct file_operations sel_enforce_ops/const struct file_operations sel_enforce_ops/g' security/selinux/selinuxfs.c
           sed -i 's/static const struct file_operations sel_policy_ops/const struct file_operations sel_policy_ops/g' security/selinux/selinuxfs.c
           sed -i 's/static const struct file_operations write_op/const struct file_operations write_op/g' security/selinux/selinuxfs.c
-          sed -i 's/static ssize_t (\*write_op/ssize_t (*write_op/g' security/selinux/selinuxfs.c
+          sed -i '/write_op/s/\bstatic[[:space:]]\+//g' security/selinux/selinuxfs.c
           sed -i 's/static int (*write_op/int (*write_op/g' security/selinux/selinuxfs.c
 
           # 2. 导出 security/selinux/hooks.c 中的挂载与初始化符号
