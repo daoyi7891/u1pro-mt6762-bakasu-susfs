@@ -316,6 +316,13 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
           sed -i 's/-Werror=declaration-after-statement/-Wno-declaration-after-statement/g' Makefile
+          python3 -c '
+          import re
+          p = "fs/namespace.c"
+          s = open(p).read()
+          s = re.sub(r"=\s*alloc_vfsmnt\(([^,;]+)\);", r"= alloc_vfsmnt(\1, false, 0);", s)
+          open(p, "w").write(s)
+          '
           ARGS="O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
           KCF='KCFLAGS=-Wno-unknown-warning-option -Wno-error=unknown-warning-option -Wno-declaration-after-statement -Wno-error=declaration-after-statement'
           make $ARGS target_defconfig < /dev/null
