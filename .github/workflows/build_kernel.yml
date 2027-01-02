@@ -316,11 +316,13 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
           ARGS="O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
+          KCF='KCFLAGS=-Wno-unknown-warning-option -Wno-error=unknown-warning-option'
           make $ARGS target_defconfig < /dev/null
           make $ARGS olddefconfig < /dev/null
-          if ! make -j$(nproc) $ARGS KCFLAGS="-Wno-unknown-warning-option -Wno-error=unknown-warning-option" Image.gz < /dev/null; then
+          if ! make -j$(nproc) $ARGS "$KCF" Image.gz < /dev/null; then
             echo "=== 定位具体报错行 ==="
-            make -j1 $ARGS KCFLAGS="-Wno-unknown-warning-option -Wno-error=unknown-warning-option" Image.gz < /dev/null | tail -n 50
+            make -j1 $ARGS "$KCF" Image.gz > err.log 2>&1 || true
+            tail -n 60 err.log
             exit 1
           fi
 
