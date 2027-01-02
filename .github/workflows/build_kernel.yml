@@ -310,7 +310,7 @@ jobs:
           sed -i 's/static DEFINE_RWLOCK(policy_rwlock);/DEFINE_RWLOCK(policy_rwlock);/g' security/selinux/ss/services.c
           sed -i 's/static unsigned int latest_granting;/unsigned int latest_granting;/g' security/selinux/ss/services.c
           rm -f drivers/kernelsu/tools/static_export_check.mk
-
+          
       - name: Compile Kernel (Image.gz)
         working-directory: kernel
         run: |
@@ -318,9 +318,10 @@ jobs:
           ARGS="O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
           make $ARGS target_defconfig < /dev/null
           make $ARGS olddefconfig < /dev/null
-          if ! make -j$(nproc) $ARGS Image.gz < /dev/null; then
+          if ! make -j$(nproc) $ARGS KCFLAGS="-Wno-unknown-warning-option -Wno-error=unknown-warning-option" Image.gz < /dev/null; then
             echo "=== 定位具体报错行 ==="
-            make -j2 $ARGS Image.gz < /dev/null
+            make -j1 $ARGS KCFLAGS="-Wno-unknown-warning-option -Wno-error=unknown-warning-option" Image.gz < /dev/null | tail -n 50
+            exit 1
           fi
 
       - name: Repack Boot Image with Magiskboot
