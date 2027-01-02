@@ -332,7 +332,7 @@ jobs:
           if ! make -j$(nproc) $ARGS "$KCF" Image.gz < /dev/null; then
             echo "=== 精确报错摘要 ==="
             make -j1 $ARGS "$KCF" Image.gz > err.log 2>&1 || true
-            tail -n 35 err.log
+            grep -B 2 -A 3 "error:" err.log | tail -n 35
             exit 1
           fi
 
