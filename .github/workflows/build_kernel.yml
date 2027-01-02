@@ -26,8 +26,9 @@ jobs:
 
       - name: Install Build Dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends bc libssl-dev cpio binutils-aarch64-linux-gnu
+          if [ ! -f /usr/include/openssl/ssl.h ] || ! command -v bc >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends bc libssl-dev
+          fi
 
       - name: Download stock_boot.img from Private Release
         env:
