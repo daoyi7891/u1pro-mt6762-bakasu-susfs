@@ -43,12 +43,14 @@ jobs:
             kernel_clean
             toolchains
             extra_tools
-          key: mt6765-moto-4.19-deps-v3
+          # 修改 1：把缓存 key 改成新名字（例如 v4-23.2），强制刷新缓存
+          key: mt6765-moto-4.19-deps-v4-23.2
 
       - name: Fetch All Sources & Tools (Only on Cache Miss)
         if: steps.cache-all.outputs.cache-hit != 'true'
         run: |
-          git clone --depth=1 -b lineage-24.0 "${GH}/LineageOS/android_kernel_motorola_mt6765.git" kernel_clean
+          # 修改 2：把 -b lineage-24.0 改成 -b lineage-23.2
+          git clone --depth=1 -b lineage-23.2 "${GH}/LineageOS/android_kernel_motorola_mt6765.git" kernel_clean
           mkdir -p toolchains
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
@@ -230,7 +232,7 @@ jobs:
               p[0] += "\n#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_TRY_UMOUNT)\n#include <linux/susfs_def.h>\n#include <linux/susfs.h>\nextern bool susfs_is_current_non_root_user_app_proc(void);\n#endif\n"
               p[1] = p[1].replace("show_mark_fhandle(m, inode);", "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\tif (susfs_is_current_non_root_user_app_proc()) { if (unlikely(inode->i_state & INODE_STATE_SUS_MOUNT)) { iput(inode); return; } }\n#endif\n\t\tshow_mark_fhandle(m, inode);", 1)
               open("fs/notify/fdinfo.c", "w").write(p[0] + "static void inotify_fdinfo(" + p[1])
-          for rej in glob.glob("**/*.rej", recursive=True):
+          for rej in os.popen("find . -name '*.rej'").read().splitlines():
               tp = rej[:-4]
               if not os.path.exists(tp): continue
               txt = open(tp).read()
@@ -315,10 +317,11 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
           ARGS="O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
-          make $ARGS target_defconfig
-          if ! make -j$(nproc) $ARGS Image.gz; then
+          make $ARGS target_defconfig < /dev/null
+          make $ARGS olddefconfig < /dev/null
+          if ! make -j$(nproc) $ARGS Image.gz < /dev/null; then
             echo "=== 定位具体报错行 ==="
-            make -j2 $ARGS Image.gz
+            make -j2 $ARGS Image.gz < /dev/null
           fi
 
       - name: Repack Boot Image with Magiskboot
