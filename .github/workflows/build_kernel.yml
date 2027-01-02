@@ -321,9 +321,9 @@ jobs:
           make $ARGS target_defconfig < /dev/null
           make $ARGS olddefconfig < /dev/null
           if ! make -j$(nproc) $ARGS "$KCF" Image.gz < /dev/null; then
-            echo "=== 定位具体报错行 ==="
+            echo "=== 精确报错摘要 ==="
             make -j1 $ARGS "$KCF" Image.gz > err.log 2>&1 || true
-            tail -n 60 err.log
+            grep -C 2 "error:" err.log
             exit 1
           fi
 
