@@ -294,6 +294,8 @@ jobs:
           sed -i 's/CONFIG_ENABLE_DEFAULT_TRACERS=y/# CONFIG_ENABLE_DEFAULT_TRACERS is not set/g' arch/arm64/configs/target_defconfig
           sed -i 's/CONFIG_KALLSYMS_ALL=y/# CONFIG_KALLSYMS_ALL is not set/g' arch/arm64/configs/target_defconfig
           echo 'CONFIG_CC_OPTIMIZE_FOR_SIZE=y' >> arch/arm64/configs/target_defconfig
+          echo 'CONFIG_MTK_GAUGE_VERSION=30' >> arch/arm64/configs/target_defconfig
+          echo 'CONFIG_MTK_SMART_BATTERY=y' >> arch/arm64/configs/target_defconfig
           sed -i 's/static const struct file_operations sel_handle_status_ops/const struct file_operations sel_handle_status_ops/g' security/selinux/selinuxfs.c
           sed -i 's/static DEFINE_MUTEX(sel_mutex);/DEFINE_MUTEX(sel_mutex);/g' security/selinux/selinuxfs.c
           sed -i 's/static ssize_t sel_write_load(/ssize_t sel_write_load(/g' security/selinux/selinuxfs.c
@@ -333,6 +335,7 @@ jobs:
           KCF='KCFLAGS=-Wno-unknown-warning-option -Wno-error=unknown-warning-option -Wno-declaration-after-statement -Wno-error=declaration-after-statement -Wno-implicit-function-declaration -Wno-error=implicit-function-declaration'
           make $ARGS target_defconfig < /dev/null
           make $ARGS olddefconfig < /dev/null
+          scripts/config --file out/.config --set-val CONFIG_MTK_GAUGE_VERSION 30 -e CONFIG_MTK_SMART_BATTERY
           if ! make -j$(nproc) $ARGS "$KCF" Image.gz < /dev/null; then
             echo "=== 精确报错摘要 ==="
             make -j1 $ARGS "$KCF" Image.gz > err.log 2>&1 || true
