@@ -49,8 +49,7 @@ jobs:
       - name: Fetch All Sources & Tools (Only on Cache Miss)
         if: steps.cache-all.outputs.cache-hit != 'true'
         run: |
-          # 修改 2：把 -b lineage-24.0 改成 -b lineage-23.2
-          git clone --depth=1 -b lineage-23.2 "${GH}/LineageOS/android_kernel_motorola_mt6765.git" kernel_clean
+          git clone --depth=1 -b lineage-24.0 "${GH}/LineageOS/android_kernel_motorola_mt6765.git" kernel_clean
           mkdir -p toolchains
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchains/gcc64
           git clone --depth=1 "${GH}/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchains/gcc32
