@@ -318,6 +318,7 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/toolchains/clang/bin:$GITHUB_WORKSPACE/toolchains/gcc64/bin:$GITHUB_WORKSPACE/toolchains/gcc32/bin:$PATH"
           sed -i 's/-Werror=declaration-after-statement/-Wno-declaration-after-statement/g' Makefile
           sed -i 's/trace_puts(buf);/(void)(buf);/g' drivers/mailbox/mtk-cmdq-mailbox.c
+          sed -i '1i #include <linux/gfp.h>' drivers/misc/mediatek/performance/base/utility.c
           python3 -c '
           import re
           p = "fs/namespace.c"
